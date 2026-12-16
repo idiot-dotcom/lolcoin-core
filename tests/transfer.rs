@@ -127,9 +127,7 @@ fn signatures_bind_version_input_position_and_utxo() {
 
     let mut changed_key_coin = coins[&tx.inputs[0]];
     changed_key_coin.output.owner = wallet(4).verifying_key().to_bytes();
-    let changed_key_message = tx
-        .signature_message(NET, 0, &changed_key_coin)
-        .unwrap();
+    let changed_key_message = tx.signature_message(NET, 0, &changed_key_coin).unwrap();
     assert!(wallet(1)
         .verifying_key()
         .verify_strict(
