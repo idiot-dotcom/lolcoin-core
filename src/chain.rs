@@ -1,0 +1,91 @@
+//! Линейная цепочка заголовков в оперативной памяти.
+
+use crate::block::BlockHeader;
+use crate::consensus::{validate_next_block, validate_proof_of_work, ConsensusError};
+use crate::genesis::{devnet_anchor, genesis_header};
+
+/// Пока поддерживается только одна ветка локальной сети.
+pub struct Chain {
+    headers: Vec<BlockHeader>,
+}
+
+impl Chain {
+    /// Создаёт цепочку с проверенным первым заголовком.
+    pub fn new() -> Result<Self, ConsensusError> {
+        let genesis = genesis_header();
+        let anchor = devnet_anchor();
+        validate_proof_of_work(genesis.hash(), anchor.target, anchor.pow_limit)?;
+        Ok(Self {
+            headers: vec![genesis],
+        })
+    }
+
+    /// Genesis имеет высоту 0, поэтому высота на единицу меньше длины.
+    pub fn height(&self) -> u64 {
+        (self.headers.len() - 1) as u64
+    }
+
+    /// Последний заголовок всегда существует: genesis нельзя удалить.
+    pub fn tip(&self) -> &BlockHeader {
+        &self.headers[self.headers.len() - 1]
+    }
+
+    /// Добавляет заголовок только после успешной проверки.
+    pub fn append(&mut self, header: BlockHeader) -> Result<(), ConsensusError> {
+        validate_next_block(&header, self.tip(), self.height(), &devnet_anchor())?;
+        self.headers.push(header);
+        Ok(())
+    }
+
+    /// Повторно проверяет работу genesis и всех последующих заголовков.
+    pub fn validate(&self) -> Result<(), ConsensusError> {
+        let anchor = devnet_anchor();
+        validate_proof_of_work(self.headers[0].hash(), anchor.target, anchor.pow_limit)?;
+        for (height, pair) in self.headers.windows(2).enumerate() {
+            validate_next_block(&pair[1], &pair[0], height as u64, &anchor)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mining::mine_next_block;
+
+    #[test]
+    fn starts_at_genesis() {
+        let chain = Chain::new().unwrap();
+        assert_eq!(chain.height(), 0);
+        assert_eq!(chain.tip(), &genesis_header());
+    }
+
+    #[test]
+    fn mines_and_appends_three_headers() {
+        let mut chain = Chain::new().unwrap();
+        for height in 1..=3 {
+            let header = mine_next_block(
+                chain.tip(),
+                chain.height(),
+                height * 60,
+                &devnet_anchor(),
+                100_000,
+            )
+            .unwrap();
+            chain.append(header).unwrap();
+            assert_eq!(chain.height(), height);
+        }
+        assert_eq!(chain.validate(), Ok(()));
+    }
+
+    #[test]
+    fn rejects_wrong_parent_without_mutating_chain() {
+        let mut chain = Chain::new().unwrap();
+        let mut header = genesis_header();
+        header.previous_hash = chain.tip().hash();
+        header.previous_hash[0] ^= 1;
+        assert_eq!(chain.append(header), Err(ConsensusError::WrongParent));
+        assert_eq!(chain.height(), 0);
+        assert_eq!(chain.tip(), &genesis_header());
+    }
+}
