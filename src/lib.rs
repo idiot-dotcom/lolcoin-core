@@ -2,6 +2,7 @@
 //! Experimental LOLCOIN core. Not a production blockchain.
 
 pub mod block;
+pub mod consensus;
 pub mod difficulty;
 
 /// Количество минимальных единиц в одном LOL.
