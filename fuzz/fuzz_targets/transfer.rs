@@ -51,6 +51,7 @@ fuzz_target!(|input: (u8, u64, u64, u16)| {
         }
         9 => {}
         10 => tx.outputs = vec![output(&recipient, 90); usize::from(count)],
+        _ => unreachable!("mode is reduced modulo 11"),
     }
 
     if mode % 11 == 7 {
