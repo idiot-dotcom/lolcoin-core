@@ -33,12 +33,13 @@ cargo audit
 rustup toolchain install nightly --profile minimal
 cargo install cargo-fuzz --locked
 cargo +nightly fuzz run difficulty -- -max_total_time=30 -max_len=96
-cargo +nightly fuzz run admission -- -max_total_time=30 -max_len=25
+cargo +nightly fuzz run admission -- -max_total_time=30 -max_len=32
+cargo +nightly fuzz run header_admission -- -max_total_time=30 -max_len=25
 ```
 
 Версии зависимостей ядра и фаззинга зафиксированы в двух файлах Cargo.lock. Обновляйте их отдельно и проверяйте изменения. Версии компилятора и утилит CI могут меняться.
 
-Тест на миллион заголовков повторяет проверку всей цепочки каждые 250 000 блоков. Фаззинг admission проверяет приём первого заголовка и неизменность цепочки при отказе. Для повторения сбоя выполните cargo +nightly fuzz run с именем цели и путём к файлу из fuzz/artifacts/ соответствующей цели.
+Тест на миллион заголовков повторяет проверку всей цепочки каждые 250 000 блоков. Фаззинг admission проверяет последовательности до 32 операций, границы времени и неизменность цепочки при отказе. Отдельная цель header_admission проверяет произвольные nonce, метки времени, версию и связь первого заголовка с genesis. Для повторения сбоя выполните cargo +nightly fuzz run с именем цели и путём к файлу из fuzz/artifacts/ соответствующей цели.
 
 Старт на u64::MAX отклоняется с MiningError::InvalidStartTime, поскольку первое время после genesis должно быть больше.
 
