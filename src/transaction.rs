@@ -135,10 +135,7 @@ mod tests {
     fn rejects_oversized_transaction_before_full_validation() {
         let mut tx = sample();
         tx.outputs = vec![TxOutput { amount: 1 }; 25_000];
-        assert_eq!(
-            tx.validate_structure(),
-            Err(TransactionError::TooLarge)
-        );
+        assert_eq!(tx.validate_structure(), Err(TransactionError::TooLarge));
     }
 
     #[test]

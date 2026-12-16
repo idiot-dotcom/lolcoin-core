@@ -229,10 +229,7 @@ fn canonical_body_has_stable_big_endian_encoding() {
     assert_eq!(body.len(), 89);
 
     let (core_tx, output_keys) = authorization_view(&tx);
-    assert_eq!(
-        canonical_body(&core_tx, &output_keys).unwrap(),
-        body
-    );
+    assert_eq!(canonical_body(&core_tx, &output_keys).unwrap(), body);
 }
 
 #[test]

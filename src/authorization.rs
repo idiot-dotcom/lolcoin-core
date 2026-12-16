@@ -39,8 +39,7 @@ pub fn canonical_body(
     }
 
     // Проверяем лимит до обхода входов и создания HashSet в validate_structure.
-    let wire_size =
-        12u128 + 100 * tx.inputs.len() as u128 + 41 * tx.outputs.len() as u128;
+    let wire_size = 12u128 + 100 * tx.inputs.len() as u128 + 41 * tx.outputs.len() as u128;
     if wire_size > MAX_TRANSACTION_SIZE {
         return Err(AuthorizationError::TooLarge);
     }
