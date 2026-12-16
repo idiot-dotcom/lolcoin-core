@@ -211,3 +211,40 @@ impl Transfer {
         Ok(fee)
     }
 }
+
+
+/// Один уже декодированный и подписанный перевод в экспериментальном пакете.
+#[derive(Debug, Clone, Copy)]
+pub struct SignedTransferRef<'a> {
+    pub transfer: &'a Transfer,
+    pub signatures: &'a [[u8; 64]],
+}
+
+/// Атомарно применяет упорядоченные обычные переводы к UTXO-снимку.
+///
+/// Это вспомогательная проверка перехода состояния, а не полный валидатор блока:
+/// формат wire, coinbase, subsidy и Merkle commitment здесь не проверяются.
+pub fn apply_transfer_batch(
+    network_id: [u8; 32],
+    height: u64,
+    transfers: &[SignedTransferRef<'_>],
+    coins: &mut Utxos,
+) -> Result<u128, TransferError> {
+    if transfers.is_empty() {
+        return Ok(0);
+    }
+
+    let mut working = coins.clone();
+    let mut total_fees = 0u128;
+    for signed in transfers {
+        let fee = signed
+            .transfer
+            .apply(network_id, height, signed.signatures, &mut working)?;
+        total_fees = total_fees
+            .checked_add(fee)
+            .ok_or(TransferError::Overflow)?;
+    }
+
+    *coins = working;
+    Ok(total_fees)
+}
