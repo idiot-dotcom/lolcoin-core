@@ -314,3 +314,99 @@ fn rejects_coin_created_after_candidate_height_atomically() {
     );
     assert_eq!(coins, before);
 }
+
+
+#[test]
+fn transfer_batch_applies_ordered_dependencies_and_sums_fees() {
+    let (sample, mut coins) = setup();
+    let first_input = sample.inputs[0];
+    let first = Transfer {
+        version: TRANSFER_VERSION,
+        inputs: vec![first_input],
+        outputs: vec![output(3, 40)],
+    };
+    let first_signature = wallet(1)
+        .sign(&first.signature_message(NET, 0, &coins[&first_input]).unwrap())
+        .to_bytes();
+    let first_signatures = [first_signature];
+
+    let first_outpoint = OutPoint {
+        txid: first.txid(NET).unwrap(),
+        index: 0,
+    };
+    let mut preview = coins.clone();
+    assert_eq!(first.apply(NET, 105, &first_signatures, &mut preview), Ok(10));
+    let second = Transfer {
+        version: TRANSFER_VERSION,
+        inputs: vec![first_outpoint],
+        outputs: vec![output(4, 35)],
+    };
+    let second_signature = wallet(3)
+        .sign(
+            &second
+                .signature_message(NET, 0, &preview[&first_outpoint])
+                .unwrap(),
+        )
+        .to_bytes();
+    let second_signatures = [second_signature];
+    let batch = [
+        SignedTransferRef {
+            transfer: &first,
+            signatures: &first_signatures,
+        },
+        SignedTransferRef {
+            transfer: &second,
+            signatures: &second_signatures,
+        },
+    ];
+
+    assert_eq!(apply_transfer_batch(NET, 105, &batch, &mut coins), Ok(15));
+    assert!(!coins.contains_key(&first_input));
+    assert!(!coins.contains_key(&first_outpoint));
+    assert!(coins.contains_key(&sample.inputs[1]));
+    assert!(coins.contains_key(&OutPoint {
+        txid: second.txid(NET).unwrap(),
+        index: 0,
+    }));
+}
+
+#[test]
+fn transfer_batch_rejects_cross_transaction_double_spend_atomically() {
+    let (sample, mut coins) = setup();
+    let input = sample.inputs[0];
+    let first = Transfer {
+        version: TRANSFER_VERSION,
+        inputs: vec![input],
+        outputs: vec![output(3, 40)],
+    };
+    let second = Transfer {
+        version: TRANSFER_VERSION,
+        inputs: vec![input],
+        outputs: vec![output(4, 35)],
+    };
+    let first_signature = wallet(1)
+        .sign(&first.signature_message(NET, 0, &coins[&input]).unwrap())
+        .to_bytes();
+    let second_signature = wallet(1)
+        .sign(&second.signature_message(NET, 0, &coins[&input]).unwrap())
+        .to_bytes();
+    let first_signatures = [first_signature];
+    let second_signatures = [second_signature];
+    let batch = [
+        SignedTransferRef {
+            transfer: &first,
+            signatures: &first_signatures,
+        },
+        SignedTransferRef {
+            transfer: &second,
+            signatures: &second_signatures,
+        },
+    ];
+    let before = coins.clone();
+
+    assert_eq!(
+        apply_transfer_batch(NET, 105, &batch, &mut coins),
+        Err(TransferError::Missing)
+    );
+    assert_eq!(coins, before);
+}
