@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 //! Experimental LOLCOIN core. Not a production blockchain.
 
+pub mod authorization;
 pub mod block;
 pub mod chain;
 pub mod consensus;
