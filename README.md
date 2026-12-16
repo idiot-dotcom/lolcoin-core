@@ -1,6 +1,6 @@
 # LOLCOIN Core
 
-Экспериментальная цепочка заголовков на Rust. Локальная devnet хранит одну ветку в памяти. Экспериментальные переводы обрабатываются отдельно от заголовков. Кошелька и выбора ветки пока нет. Проект не предназначен для реальных средств.
+Экспериментальная цепочка заголовков на Rust. Локальная devnet хранит одну ветку в памяти. Модули transaction, UTXO и authorization проверяют отдельные части модели, transfer является изолированным прототипом применения перевода. Полноценного валидатора блоков, кошелька и выбора ветки нет. Проект не предназначен для реальных средств.
 
 [English](README.en.md)
 
@@ -40,6 +40,7 @@ rustup toolchain install nightly-2026-12-16 --profile minimal
 cargo install cargo-fuzz --version 0.13.2 --locked
 cargo +nightly-2026-12-16 fuzz run difficulty -- -max_total_time=30 -max_len=96
 cargo +nightly-2026-12-16 fuzz run admission -- -max_total_time=30 -max_len=25
+cargo +nightly-2026-12-16 fuzz run header_admission -- -max_total_time=30 -max_len=25
 cargo +nightly-2026-12-16 fuzz run history -- -max_total_time=30 -max_len=26
 cargo +nightly-2026-12-16 fuzz run transfer -- -max_total_time=30 -max_len=40
 ```

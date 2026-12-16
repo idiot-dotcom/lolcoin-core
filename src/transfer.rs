@@ -1,16 +1,14 @@
 //! Экспериментальные переводы devnet. Не входят в правила заголовков v1.
 //! Состояние и высоту предоставляет вызывающий код из проверенной истории.
 
+use crate::authorization::{hash_body_commitment, signature_message_for_commitment, SigningOutput};
 use crate::COINBASE_MATURITY;
 use ed25519_dalek::{Signature, VerifyingKey};
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const TRANSFER_VERSION: u32 = 1;
 const ED25519_CONDITION: u8 = 1;
 const MAX_TRANSFER_SIZE: u128 = 1_000_000;
-const BODY_DOMAIN: &[u8] = b"LOLCOIN/TX-BODY/V1";
-const SIGN_DOMAIN: &[u8] = b"LOLCOIN/TX-SIGN/V1";
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct OutPoint {
@@ -107,11 +105,7 @@ impl Transfer {
     /// Идентификатор тела привязан к сети. Подписи не входят в идентификатор.
     pub fn txid(&self, network_id: [u8; 32]) -> Result<[u8; 32], TransferError> {
         let body = self.encode_body()?;
-        let mut hash = Sha256::new();
-        hash.update(BODY_DOMAIN);
-        hash.update(network_id);
-        hash.update(body);
-        Ok(hash.finalize().into())
+        Ok(hash_body_commitment(&network_id, &body))
     }
 
     /// Короткое сообщение конкретного входа: общий commitment плюс данные UTXO.
@@ -135,15 +129,15 @@ impl Transfer {
         coin: &Coin,
         commitment: [u8; 32],
     ) -> Vec<u8> {
-        let mut message = Vec::with_capacity(SIGN_DOMAIN.len() + 32 + 32 + 4 + 8 + 1 + 32);
-        message.extend_from_slice(SIGN_DOMAIN);
-        message.extend_from_slice(&network_id);
-        message.extend_from_slice(&commitment);
-        message.extend_from_slice(&input_index.to_be_bytes());
-        message.extend_from_slice(&coin.output.amount.to_be_bytes());
-        message.push(ED25519_CONDITION);
-        message.extend_from_slice(&coin.output.owner);
-        message
+        signature_message_for_commitment(
+            &network_id,
+            &commitment,
+            input_index,
+            &SigningOutput {
+                amount: coin.output.amount,
+                public_key: coin.output.owner,
+            },
+        )
     }
 
     /// Сначала проверяем весь перевод. При ошибке ни одна монета не списана.
@@ -154,7 +148,7 @@ impl Transfer {
         height: u64,
         signatures: &[[u8; 64]],
         coins: &mut Utxos,
-    ) -> Result<u64, TransferError> {
+    ) -> Result<u128, TransferError> {
         use TransferError::*;
 
         let txid = self.txid(network_id)?;
@@ -162,7 +156,7 @@ impl Transfer {
             return Err(InvalidSignature);
         }
         let mut seen = BTreeSet::new();
-        let mut available = 0u64;
+        let mut available = 0u128;
         for input in &self.inputs {
             if !seen.insert(input) {
                 return Err(Duplicate);
@@ -172,15 +166,19 @@ impl Transfer {
             if coin.coinbase && depth < COINBASE_MATURITY {
                 return Err(Immature);
             }
-            available = available.checked_add(coin.output.amount).ok_or(Overflow)?;
+            available = available
+                .checked_add(u128::from(coin.output.amount))
+                .ok_or(Overflow)?;
         }
-        let mut spent = 0u64;
+        let mut spent = 0u128;
         for (i, output) in self.outputs.iter().enumerate() {
             if output.amount == 0 {
                 return Err(InvalidAmount);
             }
             key(&output.owner)?;
-            spent = spent.checked_add(output.amount).ok_or(Overflow)?;
+            spent = spent
+                .checked_add(u128::from(output.amount))
+                .ok_or(Overflow)?;
             let index = u32::try_from(i).map_err(|_| TooLarge)?;
             if coins.contains_key(&OutPoint { txid, index }) {
                 return Err(Collision);

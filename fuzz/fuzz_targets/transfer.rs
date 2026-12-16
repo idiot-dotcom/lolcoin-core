@@ -99,7 +99,6 @@ fuzz_target!(|input: (u8, u64, u64, u16)| {
         5 => Some(TransferError::Missing),
         6 if height < 5 || height - 5 < 100 => Some(TransferError::Immature),
         7 => Some(TransferError::Collision),
-        8 => Some(TransferError::Overflow),
         9 => Some(TransferError::InvalidSignature),
         10 if count == 0 => Some(TransferError::Empty),
         10 if 112u128 + 41 * u128::from(count) > 1_000_000 => Some(TransferError::TooLarge),
@@ -112,7 +111,17 @@ fuzz_target!(|input: (u8, u64, u64, u16)| {
         assert_eq!(coins, before);
     } else {
         let fee = result.expect("valid transfer must apply");
-        assert_eq!(fee + tx.outputs.iter().map(|o| o.amount).sum::<u64>(), 100);
+        let input_total = if mode % 11 == 8 {
+            u128::from(u64::MAX) + 1
+        } else {
+            100
+        };
+        let output_total = tx
+            .outputs
+            .iter()
+            .map(|output| u128::from(output.amount))
+            .sum::<u128>();
+        assert_eq!(fee + output_total, input_total);
         assert!(!coins.contains_key(&outpoint));
         let txid = tx.txid(NETWORK).unwrap();
         assert_eq!(coins[&OutPoint { txid, index: 0 }].output, tx.outputs[0]);

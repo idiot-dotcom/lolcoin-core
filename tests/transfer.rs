@@ -1,4 +1,6 @@
 use ed25519_dalek::{Signer, SigningKey};
+use lolcoin_core::authorization::{canonical_body, signing_message, SigningOutput};
+use lolcoin_core::transaction::{OutPoint as CoreOutPoint, Transaction, TxInput, TxOutput};
 use lolcoin_core::transfer::*;
 
 const NET: [u8; 32] = [3; 32];
@@ -51,6 +53,35 @@ fn signed(tx: &Transfer, coins: &Utxos) -> [[u8; 64]; 2] {
     })
 }
 
+fn authorization_view(tx: &Transfer) -> (Transaction, Vec<[u8; 32]>) {
+    let inputs = tx
+        .inputs
+        .iter()
+        .map(|input| TxInput {
+            previous_output: CoreOutPoint {
+                transaction_id: input.txid,
+                output_index: input.index,
+            },
+        })
+        .collect();
+    let outputs = tx
+        .outputs
+        .iter()
+        .map(|output| TxOutput {
+            amount: output.amount,
+        })
+        .collect();
+    let keys = tx.outputs.iter().map(|output| output.owner).collect();
+    (
+        Transaction {
+            version: tx.version,
+            inputs,
+            outputs,
+        },
+        keys,
+    )
+}
+
 #[test]
 fn maturity_fee_change_and_replay() {
     let (tx, mut coins) = setup();
@@ -96,6 +127,22 @@ fn signatures_bind_version_input_position_and_utxo() {
     let message0 = tx.signature_message(NET, 0, &coins[&tx.inputs[0]]).unwrap();
     let message1 = tx.signature_message(NET, 1, &coins[&tx.inputs[1]]).unwrap();
     assert_ne!(message0, message1);
+    let (core_tx, output_keys) = authorization_view(&tx);
+    let first_coin = coins[&tx.inputs[0]];
+    assert_eq!(
+        signing_message(
+            &core_tx,
+            &NET,
+            &output_keys,
+            0,
+            &SigningOutput {
+                amount: first_coin.output.amount,
+                public_key: first_coin.output.owner,
+            },
+        )
+        .unwrap(),
+        message0
+    );
 
     let mut swapped = signatures;
     swapped.swap(0, 1);
@@ -180,6 +227,12 @@ fn canonical_body_has_stable_big_endian_encoding() {
     expected.extend_from_slice(&[4; 32]);
     assert_eq!(body, expected);
     assert_eq!(body.len(), 89);
+
+    let (core_tx, output_keys) = authorization_view(&tx);
+    assert_eq!(
+        canonical_body(&core_tx, &output_keys).unwrap(),
+        body
+    );
 }
 
 #[test]
@@ -192,7 +245,7 @@ fn invalid_values_and_duplicate_inputs_are_atomic() {
     let mut duplicate = tx.clone();
     duplicate.inputs[1] = duplicate.inputs[0];
     cases.push((duplicate, Duplicate));
-    for (amount, error) in [(0, InvalidAmount), (81, Overspend), (u64::MAX, Overflow)] {
+    for (amount, error) in [(0, InvalidAmount), (81, Overspend), (u64::MAX, Overspend)] {
         let mut changed = tx.clone();
         changed.outputs[0].amount = amount;
         cases.push((changed, error));
@@ -205,7 +258,7 @@ fn invalid_values_and_duplicate_inputs_are_atomic() {
 }
 
 #[test]
-fn invalid_owner_collision_and_input_overflow() {
+fn invalid_owner_collision_is_atomic() {
     use TransferError::*;
 
     let (mut tx, mut coins) = setup();
@@ -221,8 +274,24 @@ fn invalid_owner_collision_and_input_overflow() {
     coins.insert(point, coins[&tx.inputs[0]]);
     assert_eq!(tx.apply(NET, 105, &sigs, &mut coins), Err(Collision));
     coins.remove(&point);
-    coins.get_mut(&tx.inputs[0]).unwrap().output.amount = u64::MAX;
-    assert_eq!(tx.apply(NET, 105, &sigs, &mut coins), Err(Overflow));
+    assert_eq!(coins, setup().1);
+}
+
+#[test]
+fn aggregate_input_and_output_totals_use_u128() {
+    let (mut tx, mut coins) = setup();
+    for coin in coins.values_mut() {
+        coin.output.amount = u64::MAX;
+        coin.coinbase = false;
+    }
+    tx.outputs = vec![output(3, u64::MAX), output(4, 1)];
+    let signatures = signed(&tx, &coins);
+    let total_inputs = u128::from(u64::MAX) * 2;
+    let total_outputs = u128::from(u64::MAX) + 1;
+    assert_eq!(
+        tx.apply(NET, 105, &signatures, &mut coins),
+        Ok(total_inputs - total_outputs)
+    );
 }
 
 #[test]

@@ -39,3 +39,10 @@ path = "fuzz_targets/history.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "header_admission"
+path = "fuzz_targets/header_admission.rs"
+test = false
+doc = false
+bench = false

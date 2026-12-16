@@ -2,7 +2,7 @@
 
 [Русский](README.md)
 
-This Rust prototype validates a single in-memory chain of SHA-256 proof-of-work headers. It has no persistent database, P2P network, fork choice or wallet. Do not use it for funds.
+This Rust prototype validates a single in-memory chain of SHA-256 proof-of-work headers. Transaction, UTXO and authorization modules cover separate model pieces; transfer is an isolated application prototype. There is no full block transaction validator, persistent database, P2P network, fork choice or wallet. Do not use it for funds.
 
 ## Run checks
 
