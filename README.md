@@ -42,7 +42,8 @@ cargo +nightly-2026-12-16 fuzz run difficulty -- -max_total_time=30 -max_len=96
 cargo +nightly-2026-12-16 fuzz run admission -- -max_total_time=30 -max_len=25
 cargo +nightly-2026-12-16 fuzz run header_admission -- -max_total_time=30 -max_len=25
 cargo +nightly-2026-12-16 fuzz run history -- -max_total_time=30 -max_len=26
-cargo +nightly-2026-12-16 fuzz run transfer -- -max_total_time=30 -max_len=40\ncargo +nightly-2026-12-16 fuzz run transfer_batch -- -max_total_time=30 -max_len=8
+cargo +nightly-2026-12-16 fuzz run transfer -- -max_total_time=30 -max_len=40
+cargo +nightly-2026-12-16 fuzz run transfer_batch -- -max_total_time=30 -max_len=8
 ```
 
 Версии зависимостей ядра и фаззинга зафиксированы в двух файлах Cargo.lock. Обновляйте их отдельно и проверяйте изменения. Версии компилятора ядра и инструментов заданы в CI. Состав образа Ubuntu и базы рекомендаций RustSec меняется.
