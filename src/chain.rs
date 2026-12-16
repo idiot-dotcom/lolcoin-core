@@ -120,4 +120,20 @@ mod tests {
         assert_eq!(chain.height(), 0);
         assert_eq!(chain.tip(), &genesis_header());
     }
+
+    #[test]
+    fn rejects_substituted_genesis() {
+        let mut chain = Chain::new().unwrap();
+        chain.headers[0].nonce ^= 1;
+        assert_eq!(chain.validate(), Err(ConsensusError::WrongGenesis));
+    }
+
+    #[test]
+    fn detects_corrupted_parent_link() {
+        let mut chain = Chain::new().unwrap();
+        let header = mine_next_block(chain.tip(), 0, 60, &devnet_anchor(), 100_000).unwrap();
+        chain.append_at(header, 60).unwrap();
+        chain.headers[1].previous_hash[0] ^= 1;
+        assert_eq!(chain.validate(), Err(ConsensusError::WrongParent));
+    }
 }
