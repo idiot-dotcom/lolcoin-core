@@ -9,8 +9,8 @@ fn rejects_future_header_without_changing_chain() {
     // Проверяем границу будущего времени после нескольких блоков.
     for height in 1..=12 {
         let time = height * 60;
-        let block = mine_next_block(chain.tip(), chain.height(), time, &chain.anchor(), 100_000)
-            .unwrap();
+        let block =
+            mine_next_block(chain.tip(), chain.height(), time, &chain.anchor(), 100_000).unwrap();
         chain.append_at(block, time).unwrap();
     }
     let parent = chain.tip().clone();
@@ -37,8 +37,8 @@ fn median_rule_allows_backward_time_but_rejects_equal_median() {
     let mut chain = Chain::new().unwrap();
     for height in 1..=12 {
         let time = height * 60;
-        let block = mine_next_block(chain.tip(), chain.height(), time, &chain.anchor(), 100_000)
-            .unwrap();
+        let block =
+            mine_next_block(chain.tip(), chain.height(), time, &chain.anchor(), 100_000).unwrap();
         chain.append_at(block, time).unwrap();
     }
     // Последние 11 меток: 120..720, медиана 420.
