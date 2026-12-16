@@ -24,3 +24,10 @@ path = "fuzz_targets/admission.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "header_admission"
+path = "fuzz_targets/header_admission.rs"
+test = false
+doc = false
+bench = false
