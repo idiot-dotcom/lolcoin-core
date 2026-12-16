@@ -4,6 +4,21 @@ use crate::block::BlockHeader;
 use crate::consensus::{validate_next_block, validate_proof_of_work, ConsensusError};
 use crate::genesis::{devnet_anchor, genesis_header};
 
+/// Максимальное отклонение от времени принимающей ноды.
+pub const MAX_FUTURE_SECONDS: u64 = 7200;
+const MEDIAN_WINDOW: usize = 11;
+
+/// Проверяет время относительно последних заголовков.
+fn validate_time(header: &BlockHeader, history: &[BlockHeader]) -> Result<(), ConsensusError> {
+    let start = history.len().saturating_sub(MEDIAN_WINDOW);
+    let mut times: Vec<u64> = history[start..].iter().map(|h| h.timestamp).collect();
+    times.sort_unstable();
+    if header.timestamp <= times[times.len() / 2] {
+        return Err(ConsensusError::TimestampTooOld);
+    }
+    Ok(())
+}
+
 /// Пока поддерживается только одна ветка локальной сети.
 pub struct Chain {
     headers: Vec<BlockHeader>,
@@ -32,7 +47,20 @@ impl Chain {
 
     /// Добавляет заголовок только после успешной проверки.
     pub fn append(&mut self, header: BlockHeader) -> Result<(), ConsensusError> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        self.append_at(header, now)
+    }
+
+    /// Явное время позволяет воспроизводить тесты без системных часов.
+    pub fn append_at(&mut self, header: BlockHeader, now: u64) -> Result<(), ConsensusError> {
         validate_next_block(&header, self.tip(), self.height(), &devnet_anchor())?;
+        validate_time(&header, &self.headers)?;
+        if header.timestamp > now.saturating_add(MAX_FUTURE_SECONDS) {
+            return Err(ConsensusError::TimestampTooFarInFuture);
+        }
         self.headers.push(header);
         Ok(())
     }
@@ -40,9 +68,13 @@ impl Chain {
     /// Повторно проверяет работу genesis и всех последующих заголовков.
     pub fn validate(&self) -> Result<(), ConsensusError> {
         let anchor = devnet_anchor();
+        if self.headers.first() != Some(&genesis_header()) {
+            return Err(ConsensusError::WrongGenesis);
+        }
         validate_proof_of_work(self.headers[0].hash(), anchor.target, anchor.pow_limit)?;
         for (height, pair) in self.headers.windows(2).enumerate() {
             validate_next_block(&pair[1], &pair[0], height as u64, &anchor)?;
+            validate_time(&pair[1], &self.headers[..=height])?;
         }
         Ok(())
     }
