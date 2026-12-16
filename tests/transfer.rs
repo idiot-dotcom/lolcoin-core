@@ -46,10 +46,7 @@ fn signed(tx: &Transfer, coins: &Utxos) -> [[u8; 64]; 2] {
     [0, 1].map(|index| {
         let coin = coins[&tx.inputs[index]];
         wallet((index + 1) as u8)
-            .sign(
-                &tx.signature_message(NET, index as u32, &coin)
-                    .unwrap(),
-            )
+            .sign(&tx.signature_message(NET, index as u32, &coin).unwrap())
             .to_bytes()
     })
 }
@@ -96,12 +93,8 @@ fn signatures_bind_network_recipient_and_every_input() {
 fn signatures_bind_version_input_position_and_utxo() {
     let (tx, coins) = setup();
     let signatures = signed(&tx, &coins);
-    let message0 = tx
-        .signature_message(NET, 0, &coins[&tx.inputs[0]])
-        .unwrap();
-    let message1 = tx
-        .signature_message(NET, 1, &coins[&tx.inputs[1]])
-        .unwrap();
+    let message0 = tx.signature_message(NET, 0, &coins[&tx.inputs[0]]).unwrap();
+    let message1 = tx.signature_message(NET, 1, &coins[&tx.inputs[1]]).unwrap();
     assert_ne!(message0, message1);
 
     let mut swapped = signatures;
@@ -115,7 +108,10 @@ fn signatures_bind_version_input_position_and_utxo() {
 
     let mut changed_version = tx.clone();
     changed_version.version += 1;
-    assert_eq!(changed_version.txid(NET), Err(TransferError::InvalidVersion));
+    assert_eq!(
+        changed_version.txid(NET),
+        Err(TransferError::InvalidVersion)
+    );
 
     let mut changed_coin = coins[&tx.inputs[0]];
     changed_coin.output.amount += 1;
