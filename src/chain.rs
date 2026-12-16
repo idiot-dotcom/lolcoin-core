@@ -37,6 +37,10 @@ impl Chain {
     pub fn with_start_time(start: u64) -> Result<Self, crate::mining::MiningError> {
         use crate::mining::MiningError;
 
+        // Первый блок должен быть строго позже genesis.
+        if start == u64::MAX {
+            return Err(MiningError::InvalidStartTime);
+        }
         if start == 0 {
             return Self::new().map_err(MiningError::Consensus);
         }
