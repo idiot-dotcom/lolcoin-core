@@ -1,6 +1,7 @@
 //! Линейная цепочка заголовков в оперативной памяти.
 
 use crate::block::BlockHeader;
+use crate::consensus::DifficultyAnchor;
 use crate::consensus::{validate_next_block, validate_proof_of_work, ConsensusError};
 use crate::genesis::{devnet_anchor, genesis_header};
 
@@ -21,16 +22,48 @@ fn validate_time(header: &BlockHeader, history: &[BlockHeader]) -> Result<(), Co
 
 /// Пока поддерживается только одна ветка локальной сети.
 pub struct Chain {
+    expected_genesis: BlockHeader,
     headers: Vec<BlockHeader>,
 }
 
 impl Chain {
     /// Создаёт цепочку с проверенным первым заголовком.
     pub fn new() -> Result<Self, ConsensusError> {
-        let genesis = genesis_header();
+        Self::from_genesis(genesis_header())
+    }
+
+    /// Старт задаётся конфигурацией всей сети, а не часами отдельного узла.
+    /// Одинаковое время и первый подходящий nonce дают одинаковый genesis.
+    pub fn with_start_time(start: u64) -> Result<Self, crate::mining::MiningError> {
+        use crate::mining::MiningError;
+
+        if start == 0 {
+            return Self::new().map_err(MiningError::Consensus);
+        }
+        let mut genesis = genesis_header();
+        genesis.timestamp = start;
+        for nonce in 0..100_000 {
+            genesis.nonce = nonce;
+            if genesis.hash() <= devnet_anchor().target {
+                return Self::from_genesis(genesis).map_err(MiningError::Consensus);
+            }
+        }
+        Err(MiningError::AttemptsExhausted)
+    }
+
+    /// Майнер и валидатор должны отсчитывать время от одного genesis.
+    pub fn anchor(&self) -> DifficultyAnchor {
+        DifficultyAnchor {
+            timestamp: self.expected_genesis.timestamp,
+            ..devnet_anchor()
+        }
+    }
+
+    fn from_genesis(genesis: BlockHeader) -> Result<Self, ConsensusError> {
         let anchor = devnet_anchor();
         validate_proof_of_work(genesis.hash(), anchor.target, anchor.pow_limit)?;
         Ok(Self {
+            expected_genesis: genesis.clone(),
             headers: vec![genesis],
         })
     }
@@ -56,7 +89,7 @@ impl Chain {
 
     /// Явное время позволяет воспроизводить тесты без системных часов.
     pub fn append_at(&mut self, header: BlockHeader, now: u64) -> Result<(), ConsensusError> {
-        validate_next_block(&header, self.tip(), self.height(), &devnet_anchor())?;
+        validate_next_block(&header, self.tip(), self.height(), &self.anchor())?;
         validate_time(&header, &self.headers)?;
         if header.timestamp > now.saturating_add(MAX_FUTURE_SECONDS) {
             return Err(ConsensusError::TimestampTooFarInFuture);
@@ -67,8 +100,8 @@ impl Chain {
 
     /// Повторно проверяет работу genesis и всех последующих заголовков.
     pub fn validate(&self) -> Result<(), ConsensusError> {
-        let anchor = devnet_anchor();
-        if self.headers.first() != Some(&genesis_header()) {
+        let anchor = self.anchor();
+        if self.headers.first() != Some(&self.expected_genesis) {
             return Err(ConsensusError::WrongGenesis);
         }
         validate_proof_of_work(self.headers[0].hash(), anchor.target, anchor.pow_limit)?;
