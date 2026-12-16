@@ -212,7 +212,6 @@ impl Transfer {
     }
 }
 
-
 /// Один уже декодированный и подписанный перевод в экспериментальном пакете.
 #[derive(Debug, Clone, Copy)]
 pub struct SignedTransferRef<'a> {
@@ -240,9 +239,7 @@ pub fn apply_transfer_batch(
         let fee = signed
             .transfer
             .apply(network_id, height, signed.signatures, &mut working)?;
-        total_fees = total_fees
-            .checked_add(fee)
-            .ok_or(TransferError::Overflow)?;
+        total_fees = total_fees.checked_add(fee).ok_or(TransferError::Overflow)?;
     }
 
     *coins = working;

@@ -315,7 +315,6 @@ fn rejects_coin_created_after_candidate_height_atomically() {
     assert_eq!(coins, before);
 }
 
-
 #[test]
 fn transfer_batch_applies_ordered_dependencies_and_sums_fees() {
     let (sample, mut coins) = setup();
@@ -326,7 +325,11 @@ fn transfer_batch_applies_ordered_dependencies_and_sums_fees() {
         outputs: vec![output(3, 40)],
     };
     let first_signature = wallet(1)
-        .sign(&first.signature_message(NET, 0, &coins[&first_input]).unwrap())
+        .sign(
+            &first
+                .signature_message(NET, 0, &coins[&first_input])
+                .unwrap(),
+        )
         .to_bytes();
     let first_signatures = [first_signature];
 
@@ -335,7 +338,10 @@ fn transfer_batch_applies_ordered_dependencies_and_sums_fees() {
         index: 0,
     };
     let mut preview = coins.clone();
-    assert_eq!(first.apply(NET, 105, &first_signatures, &mut preview), Ok(10));
+    assert_eq!(
+        first.apply(NET, 105, &first_signatures, &mut preview),
+        Ok(10)
+    );
     let second = Transfer {
         version: TRANSFER_VERSION,
         inputs: vec![first_outpoint],
