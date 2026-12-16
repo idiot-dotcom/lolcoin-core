@@ -31,6 +31,7 @@ fuzz_target!(|input: (u8, u64, u64, u16)| {
     };
 
     match mode % 11 {
+        0 => {}
         1 => tx.outputs[0].amount = amount,
         2 => {}
         3 => tx.outputs[0].owner = [0; 32],
@@ -49,7 +50,7 @@ fuzz_target!(|input: (u8, u64, u64, u16)| {
             coins.get_mut(&outpoint).unwrap().output.amount = u64::MAX;
         }
         9 => {}
-        _ => tx.outputs = vec![output(&recipient, 90); usize::from(count)],
+        10 => tx.outputs = vec![output(&recipient, 90); usize::from(count)],
     }
 
     if mode % 11 == 7 {
