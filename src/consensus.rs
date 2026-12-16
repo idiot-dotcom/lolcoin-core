@@ -20,6 +20,9 @@ pub enum ConsensusError {
     InsufficientWork,
     WrongParent,
     UnsupportedVersion,
+    TimestampTooOld,
+    TimestampTooFarInFuture,
+    WrongGenesis,
     Difficulty(DifficultyError),
 }
 
