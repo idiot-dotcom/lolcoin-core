@@ -10,8 +10,8 @@ fn random_word(state: &mut u64) -> u64 {
 
 fn random_target(state: &mut u64) -> [u8; 32] {
     let mut bytes = [0; 32];
-    for chunk in bytes.chunks_exact_mut(8) {
-        chunk.copy_from_slice(&random_word(state).to_be_bytes());
+    for chunk in bytes.as_chunks_mut::<8>().0 {
+        *chunk = random_word(state).to_be_bytes();
     }
     bytes
 }
