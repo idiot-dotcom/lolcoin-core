@@ -27,5 +27,5 @@ jobs:
       - run: rustup toolchain install nightly --profile minimal
       - run: cargo install cargo-fuzz --locked
       - run: cargo +nightly fuzz run difficulty -- -max_total_time=30 -max_len=96
-      - run: cargo +nightly fuzz run admission -- -max_total_time=30 -max_len=25
+      - run: cargo +nightly fuzz run admission -- -max_total_time=30 -max_len=32
       - run: git diff --exit-code -- Cargo.lock fuzz/Cargo.lock
