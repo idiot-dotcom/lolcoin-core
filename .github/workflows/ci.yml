@@ -12,10 +12,12 @@ jobs:
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
       - run: cargo +stable fmt --all -- --check
-      - run: cargo +stable clippy --all-targets -- -D warnings
-      - run: cargo +stable test --all-targets
+      - run: cargo +stable clippy --locked --all-targets -- -D warnings
+      - run: cargo +stable test --locked --all-targets
       - name: Devnet load test
         timeout-minutes: 5
         run: |
-          cargo +stable test --release --test chain_load --no-run
-          /usr/bin/time -v cargo +stable test --release --test chain_load -- --ignored --nocapture
+          cargo +stable test --locked --release --test chain_load --no-run
+          for case in validates_one_hundred_thousand_headers million_headers_with_periodic_revalidation; do
+            /usr/bin/time -v cargo +stable test --locked --release --test chain_load -- --ignored --exact "$case" --nocapture
+          done

@@ -8,6 +8,7 @@ use crate::difficulty::next_target;
 pub enum MiningError {
     Consensus(ConsensusError),
     AttemptsExhausted,
+    InvalidStartTime,
 }
 
 /// Ищет заголовок с хешем не выше ожидаемого ASERT target.

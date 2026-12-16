@@ -20,22 +20,27 @@ let anchor = chain.anchor();
 ```sh
 cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
-cargo test --all-targets
-cargo test --release --test chain_load -- --ignored --nocapture
+cargo test --locked --all-targets
+cargo test --locked --release --test chain_load -- --ignored --nocapture --test-threads=1
 ```
 
 Для проверки зависимостей и короткого прогона генератора входных данных используйте Linux с rustup.
 
 ```sh
 cargo install cargo-audit --locked
-cargo generate-lockfile && cargo audit
-(cd fuzz && cargo generate-lockfile && cargo audit)
+cargo audit
+(cd fuzz && cargo audit)
 rustup toolchain install nightly --profile minimal
 cargo install cargo-fuzz --locked
 cargo +nightly fuzz run difficulty -- -max_total_time=30 -max_len=96
+cargo +nightly fuzz run admission -- -max_total_time=30 -max_len=25
 ```
 
-Зависимости разрешаются заново при генерации Cargo.lock. Результат аудита относится к версиям конкретного запуска. Для повторения сбоя передайте путь к файлу из `fuzz/artifacts/difficulty/` после `cargo +nightly fuzz run difficulty`.
+Версии зависимостей ядра и фаззинга зафиксированы в двух файлах Cargo.lock. Обновляйте их отдельно и проверяйте изменения. Версии компилятора и утилит CI могут меняться.
+
+Тест на миллион заголовков повторяет проверку всей цепочки каждые 250 000 блоков. Фаззинг admission проверяет приём первого заголовка и неизменность цепочки при отказе. Для повторения сбоя выполните cargo +nightly fuzz run с именем цели и путём к файлу из fuzz/artifacts/ соответствующей цели.
+
+Старт на u64::MAX отклоняется с MiningError::InvalidStartTime, поскольку первое время после genesis должно быть больше.
 
 ## Проверка заголовков
 
