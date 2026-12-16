@@ -26,7 +26,7 @@ ASERT uses 60-second spacing and a 3,600-second half-life. Reference tests cover
 
 ## Experimental transfers
 
-The transfer fuzz target exercises signatures, amounts, keys, duplicate and missing inputs, coinbase maturity, arithmetic overflow and atomic failure behavior.
+The transfer fuzz target exercises signatures, amounts, keys, duplicate and missing inputs, coinbase maturity, arithmetic overflow and atomic failure behavior. The transfer_batch target exercises ordered transitions, dependent spends, cross-transaction double spends, and atomic batch failure.
 
 The transfer module is independent of headers. Pass a trusted UTXO snapshot, genesis hash and candidate height. The canonical v1 body encodes the version, inputs and outputs in big-endian order. The provisional transaction ID is SHA-256 over a domain tag, network genesis and that body. Each input signs a separate compact Ed25519 message containing the shared body commitment, input index, and referenced UTXO amount/key. See [the signature proposal](docs/SIGNATURES.md); it remains a draft, not a consensus rule.
 
