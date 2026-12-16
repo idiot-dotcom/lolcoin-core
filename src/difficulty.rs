@@ -186,7 +186,10 @@ mod tests {
     #[test]
     fn extreme_devnet_inputs_are_bounded() {
         let max = [255; 32];
-        assert_eq!(next_target(max, max, 0, u64::MAX, u64::MAX, 0), Ok(target(1)));
+        assert_eq!(
+            next_target(max, max, 0, u64::MAX, u64::MAX, 0),
+            Ok(target(1))
+        );
         assert_eq!(next_target(target(1), max, 0, 0, 0, u64::MAX), Ok(max));
     }
 }
