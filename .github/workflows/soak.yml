@@ -1,9 +1,6 @@
 name: Devnet soak
 on:
   workflow_dispatch:
-  push:
-    branches: [qa/soak-utxo]
-    paths: [tests/soak.rs]
 permissions:
   contents: read
 jobs:
