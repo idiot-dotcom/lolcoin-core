@@ -12,7 +12,7 @@ jobs:
       - run: |
           cargo search ed25519-dalek --limit 1
           cargo search curve25519-dalek --limit 1
-          sed -i 's/version = "2.2"/version = "3"/' Cargo.toml
+          sed -i 's/version = "2.2"/version = "3"/;s/"std", //' Cargo.toml
           for dir in . fuzz; do
             cargo metadata --manifest-path "$dir/Cargo.toml" --format-version 1 > /dev/null
             echo "BEGIN-$dir"
