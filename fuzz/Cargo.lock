@@ -237,6 +237,7 @@ dependencies = [
 name = "lolcoin-fuzz"
 version = "0.0.0"
 dependencies = [
+ "ed25519-dalek",
  "libfuzzer-sys",
  "lolcoin-core",
 ]

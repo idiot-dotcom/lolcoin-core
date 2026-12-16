@@ -22,9 +22,11 @@ The last command runs for at least two hours. Each round creates and validates 1
 
 All peers must share a fixed Unix start time and check their genesis hash. Use Chain::with_start_time and chain.anchor() for a dated network. Chain::new uses synthetic time starting at zero. Headers must exceed the median of up to 11 prior timestamps. Chain::append enforces a two-hour future limit. Never take the reference clock from a peer. Chain::validate rechecks historical rules without reapplying the local clock.
 
-ASERT uses 60-second spacing and a 3,600-second half-life. Reference tests cover both the BCHN arithmetic and independent LOLCOIN schedules. The fuzz targets cover difficulty and first-header admission and median-time windows, not an entire node.
+ASERT uses 60-second spacing and a 3,600-second half-life. Reference tests cover both the BCHN arithmetic and independent LOLCOIN schedules. The fuzz targets cover difficulty and first-header admission, median-time windows and transfer validation, not an entire node.
 
 ## Experimental transfers
+
+The transfer fuzz target exercises signatures, amounts, keys, duplicate and missing inputs, coinbase maturity, arithmetic overflow and atomic failure behavior.
 
 The transfer module is independent of headers. Pass a trusted UTXO snapshot, genesis hash and candidate height. The SHA-256 digest binds a devnet tag, genesis hash, input count, ordered outpoints, output count and ordered recipient keys and amounts. Counts and indices are big-endian u32, amounts are big-endian u64 in atomic units. Each input requires a strict Ed25519 signature of the digest. The provisional transaction ID excludes signatures.
 

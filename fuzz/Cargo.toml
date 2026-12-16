@@ -8,8 +8,16 @@ publish = false
 cargo-fuzz = true
 
 [dependencies]
+ed25519-dalek = { version = "3", default-features = false, features = ["fast", "zeroize"] }
 libfuzzer-sys = "0.4"
 lolcoin-core = { path = ".." }
+
+[[bin]]
+name = "transfer"
+path = "fuzz_targets/transfer.rs"
+test = false
+doc = false
+bench = false
 
 [[bin]]
 name = "difficulty"
