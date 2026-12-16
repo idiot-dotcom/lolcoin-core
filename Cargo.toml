@@ -1,0 +1,10 @@
+[package]
+name = "lolcoin-core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Experimental independent LOLCOIN blockchain core"
+publish = false
+
+[dependencies]
+sha2 = "0.10"
