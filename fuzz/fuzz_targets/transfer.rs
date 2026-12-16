@@ -2,7 +2,9 @@
 
 use ed25519_dalek::{Signer, SigningKey};
 use libfuzzer_sys::fuzz_target;
-use lolcoin_core::transfer::{Coin, OutPoint, Output, Transfer, TransferError, Utxos};
+use lolcoin_core::transfer::{
+    Coin, OutPoint, Output, Transfer, TransferError, Utxos, TRANSFER_VERSION,
+};
 
 const NETWORK: [u8; 32] = [9; 32];
 
@@ -11,7 +13,10 @@ fn signing_key(seed: u8) -> SigningKey {
 }
 
 fn output(owner: &SigningKey, amount: u64) -> Output {
-    Output { owner: owner.verifying_key().to_bytes(), amount }
+    Output {
+        owner: owner.verifying_key().to_bytes(),
+        amount,
+    }
 }
 
 fuzz_target!(|input: (u8, u64, u64, u16)| {
@@ -26,6 +31,7 @@ fuzz_target!(|input: (u8, u64, u64, u16)| {
         coinbase: false,
     });
     let mut tx = Transfer {
+        version: TRANSFER_VERSION,
         inputs: vec![outpoint],
         outputs: vec![output(&recipient, 90)],
     };
@@ -55,7 +61,7 @@ fuzz_target!(|input: (u8, u64, u64, u16)| {
     }
 
     if mode % 11 == 7 {
-        if let Ok(txid) = tx.digest(NETWORK) {
+        if let Ok(txid) = tx.txid(NETWORK) {
             coins.insert(OutPoint { txid, index: 0 }, Coin {
                 output: output(&owner, 1),
                 height: 0,
@@ -64,11 +70,18 @@ fuzz_target!(|input: (u8, u64, u64, u16)| {
         }
     }
     let before = coins.clone();
-    let digest = tx.digest(NETWORK).unwrap_or([0; 32]);
-    let mut signatures = tx.inputs.iter()
-        .map(|_| owner.sign(&digest).to_bytes())
+    let mut signatures = tx.inputs.iter().enumerate()
+        .map(|(index, point)| {
+            let coin = coins.get(point).copied().unwrap_or(Coin {
+                output: output(&owner, 100),
+                height: 5,
+                coinbase: false,
+            });
+            let message = tx.signature_message(NETWORK, index as u32, &coin).unwrap_or_default();
+            owner.sign(&message).to_bytes()
+        })
         .collect::<Vec<_>>();
-    if mode % 11 == 2 {
+    if mode % 11 == 2 && !signatures.is_empty() {
         signatures[0][0] ^= 1;
     }
     if mode % 11 == 9 {
@@ -89,7 +102,7 @@ fuzz_target!(|input: (u8, u64, u64, u16)| {
         8 => Some(TransferError::Overflow),
         9 => Some(TransferError::InvalidSignature),
         10 if count == 0 => Some(TransferError::Empty),
-        10 if 108u128 + 40 * u128::from(count) > 1_000_000 => Some(TransferError::TooLarge),
+        10 if 112u128 + 41 * u128::from(count) > 1_000_000 => Some(TransferError::TooLarge),
         10 if count > 1 => Some(TransferError::Overspend),
         _ => None,
     };
@@ -99,9 +112,9 @@ fuzz_target!(|input: (u8, u64, u64, u16)| {
         assert_eq!(coins, before);
     } else {
         let fee = result.expect("valid transfer must apply");
-        let txid = tx.digest(NETWORK).unwrap();
         assert_eq!(fee + tx.outputs.iter().map(|o| o.amount).sum::<u64>(), 100);
         assert!(!coins.contains_key(&outpoint));
+        let txid = tx.txid(NETWORK).unwrap();
         assert_eq!(coins[&OutPoint { txid, index: 0 }].output, tx.outputs[0]);
     }
 });

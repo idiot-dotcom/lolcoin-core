@@ -32,24 +32,38 @@ fn setup() -> (Transfer, Utxos) {
         inputs.push(point);
     }
     let outputs = vec![output(3, 75), output(1, 20)];
-    (Transfer { inputs, outputs }, coins)
+    (
+        Transfer {
+            version: TRANSFER_VERSION,
+            inputs,
+            outputs,
+        },
+        coins,
+    )
 }
 
-fn signed(tx: &Transfer) -> [[u8; 64]; 2] {
-    let digest = tx.digest(NET).unwrap();
-    [1, 2].map(|id| wallet(id).sign(&digest).to_bytes())
+fn signed(tx: &Transfer, coins: &Utxos) -> [[u8; 64]; 2] {
+    [0, 1].map(|index| {
+        let coin = coins[&tx.inputs[index]];
+        wallet((index + 1) as u8)
+            .sign(
+                &tx.signature_message(NET, index as u32, &coin)
+                    .unwrap(),
+            )
+            .to_bytes()
+    })
 }
 
 #[test]
 fn maturity_fee_change_and_replay() {
     let (tx, mut coins) = setup();
-    let sigs = signed(&tx);
+    let sigs = signed(&tx, &coins);
     let before = coins.clone();
     let early = tx.apply(NET, 104, &sigs, &mut coins);
     assert_eq!(early, Err(TransferError::Immature));
     assert_eq!(coins, before);
     assert_eq!(tx.apply(NET, 105, &sigs, &mut coins), Ok(5));
-    let txid = tx.digest(NET).unwrap();
+    let txid = tx.txid(NET).unwrap();
     assert_eq!(coins.len(), 2);
     for index in 0..2 {
         let coin = coins[&OutPoint { txid, index }];
@@ -66,7 +80,7 @@ fn maturity_fee_change_and_replay() {
 fn signatures_bind_network_recipient_and_every_input() {
     let (mut tx, mut coins) = setup();
     let before = coins.clone();
-    let mut sigs = signed(&tx);
+    let mut sigs = signed(&tx, &coins);
     let bad = Err(TransferError::InvalidSignature);
     assert_eq!(tx.apply([4; 32], 105, &sigs, &mut coins), bad);
     assert_eq!(tx.apply(NET, 105, &sigs[..1], &mut coins), bad);
@@ -76,6 +90,71 @@ fn signatures_bind_network_recipient_and_every_input() {
     tx.outputs[0] = output(4, 75);
     assert_eq!(tx.apply(NET, 105, &sigs, &mut coins), bad);
     assert_eq!(coins, before);
+}
+
+#[test]
+fn signatures_bind_version_input_position_and_utxo() {
+    let (tx, coins) = setup();
+    let signatures = signed(&tx, &coins);
+    let message0 = tx
+        .signature_message(NET, 0, &coins[&tx.inputs[0]])
+        .unwrap();
+    let message1 = tx
+        .signature_message(NET, 1, &coins[&tx.inputs[1]])
+        .unwrap();
+    assert_ne!(message0, message1);
+
+    let mut swapped = signatures;
+    swapped.swap(0, 1);
+    let mut state = coins.clone();
+    assert_eq!(
+        tx.apply(NET, 105, &swapped, &mut state),
+        Err(TransferError::InvalidSignature)
+    );
+    assert_eq!(state, coins);
+
+    let mut changed_version = tx.clone();
+    changed_version.version += 1;
+    assert_eq!(changed_version.txid(NET), Err(TransferError::InvalidVersion));
+
+    let mut changed_coin = coins[&tx.inputs[0]];
+    changed_coin.output.amount += 1;
+    let changed_message = tx.signature_message(NET, 0, &changed_coin).unwrap();
+    assert_ne!(message0, changed_message);
+    assert!(wallet(1)
+        .verifying_key()
+        .verify_strict(
+            &changed_message,
+            &ed25519_dalek::Signature::from_bytes(&signatures[0])
+        )
+        .is_err());
+}
+
+#[test]
+fn canonical_body_has_stable_big_endian_encoding() {
+    let tx = Transfer {
+        version: TRANSFER_VERSION,
+        inputs: vec![OutPoint {
+            txid: [1; 32],
+            index: 2,
+        }],
+        outputs: vec![Output {
+            amount: 5,
+            owner: [4; 32],
+        }],
+    };
+    let body = tx.encode_body().unwrap();
+    let mut expected = Vec::new();
+    expected.extend_from_slice(&[0, 0, 0, 1]); // version
+    expected.extend_from_slice(&[0, 0, 0, 1]); // input count
+    expected.extend_from_slice(&[1; 32]); // txid
+    expected.extend_from_slice(&[0, 0, 0, 2]); // outpoint index
+    expected.extend_from_slice(&[0, 0, 0, 1]); // output count
+    expected.extend_from_slice(&5u64.to_be_bytes());
+    expected.push(1); // Ed25519 condition
+    expected.extend_from_slice(&[4; 32]);
+    assert_eq!(body, expected);
+    assert_eq!(body.len(), 89);
 }
 
 #[test]
@@ -94,7 +173,7 @@ fn invalid_values_and_duplicate_inputs_are_atomic() {
         cases.push((changed, error));
     }
     for (candidate, error) in cases {
-        let sigs = signed(&candidate);
+        let sigs = signed(&candidate, &coins);
         assert_eq!(candidate.apply(NET, 105, &sigs, &mut coins), Err(error));
         assert_eq!(coins, before);
     }
@@ -106,12 +185,12 @@ fn invalid_owner_collision_and_input_overflow() {
 
     let (mut tx, mut coins) = setup();
     tx.outputs[0].owner = [0; 32];
-    let sigs = signed(&tx);
+    let sigs = signed(&tx, &coins);
     assert_eq!(tx.apply(NET, 105, &sigs, &mut coins), Err(InvalidKey));
     tx.outputs[0] = output(3, 75);
-    let sigs = signed(&tx);
+    let sigs = signed(&tx, &coins);
     let point = OutPoint {
-        txid: tx.digest(NET).unwrap(),
+        txid: tx.txid(NET).unwrap(),
         index: 1,
     };
     coins.insert(point, coins[&tx.inputs[0]]);
@@ -125,9 +204,9 @@ fn invalid_owner_collision_and_input_overflow() {
 fn empty_and_oversized_transfers_are_rejected() {
     let (mut tx, _) = setup();
     tx.outputs.clear();
-    assert_eq!(tx.digest(NET), Err(TransferError::Empty));
+    assert_eq!(tx.txid(NET), Err(TransferError::Empty));
     tx.outputs = vec![output(1, 1); 25_000];
-    assert_eq!(tx.digest(NET), Err(TransferError::TooLarge));
+    assert_eq!(tx.txid(NET), Err(TransferError::TooLarge));
 }
 
 #[test]
@@ -136,7 +215,7 @@ fn rejects_coin_created_after_candidate_height_atomically() {
     for coin in coins.values_mut() {
         coin.coinbase = false;
     }
-    let signatures = signed(&tx);
+    let signatures = signed(&tx, &coins);
     let before = coins.clone();
     assert_eq!(
         tx.apply(NET, 4, &signatures, &mut coins),
