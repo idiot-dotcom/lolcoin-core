@@ -88,7 +88,9 @@ impl Transfer {
     /// Подписи не включаются. Текущая версия поддерживает один тип условия Ed25519.
     pub fn encode_body(&self) -> Result<Vec<u8>, TransferError> {
         self.check_size()?;
-        let mut body = Vec::with_capacity(12 + 36 * self.inputs.len() + 41 * self.outputs.len());
+        let mut body = Vec::with_capacity(
+            12 + 36 * self.inputs.len() + 41 * self.outputs.len(),
+        );
         body.extend_from_slice(&self.version.to_be_bytes());
         body.extend_from_slice(&(self.inputs.len() as u32).to_be_bytes());
         for input in &self.inputs {

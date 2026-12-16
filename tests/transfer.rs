@@ -124,6 +124,37 @@ fn signatures_bind_version_input_position_and_utxo() {
             &ed25519_dalek::Signature::from_bytes(&signatures[0])
         )
         .is_err());
+
+    let mut changed_key_coin = coins[&tx.inputs[0]];
+    changed_key_coin.output.owner = wallet(4).verifying_key().to_bytes();
+    let changed_key_message = tx
+        .signature_message(NET, 0, &changed_key_coin)
+        .unwrap();
+    assert!(wallet(1)
+        .verifying_key()
+        .verify_strict(
+            &changed_key_message,
+            &ed25519_dalek::Signature::from_bytes(&signatures[0])
+        )
+        .is_err());
+
+    let mut changed_state = coins.clone();
+    changed_state.get_mut(&tx.inputs[0]).unwrap().output.amount += 1;
+    let before = changed_state.clone();
+    assert_eq!(
+        tx.apply(NET, 105, &signatures, &mut changed_state),
+        Err(TransferError::InvalidSignature)
+    );
+    assert_eq!(changed_state, before);
+
+    let mut reordered = tx.clone();
+    reordered.inputs.reverse();
+    let mut reordered_state = coins.clone();
+    assert_eq!(
+        reordered.apply(NET, 105, &signatures, &mut reordered_state),
+        Err(TransferError::InvalidSignature)
+    );
+    assert_eq!(reordered_state, coins);
 }
 
 #[test]
