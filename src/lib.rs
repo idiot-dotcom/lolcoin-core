@@ -1,11 +1,15 @@
 #![forbid(unsafe_code)]
 //! Experimental LOLCOIN core. Not a production blockchain.
 
-/// Atomic units in one LOL.
+pub mod block;
+
+/// Количество минимальных единиц в одном LOL.
 pub const ATOMIC_UNITS_PER_LOL: u64 = 100_000_000;
-/// Ordinary block subsidy, excluding transaction fees.
+/// Награда за обычный блок без комиссий, в минимальных единицах.
 pub const BLOCK_SUBSIDY: u64 = 50 * ATOMIC_UNITS_PER_LOL;
+/// Целевой интервал между блоками в секундах.
 pub const TARGET_BLOCK_SECONDS: u64 = 60;
+/// Минимальная глубина созревания награды в блоках.
 pub const COINBASE_MATURITY: u64 = 100;
 
 #[cfg(test)]
