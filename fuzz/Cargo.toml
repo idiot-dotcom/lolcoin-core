@@ -46,3 +46,11 @@ path = "fuzz_targets/header_admission.rs"
 test = false
 doc = false
 bench = false
+
+
+[[bin]]
+name = "transfer_batch"
+path = "fuzz_targets/transfer_batch.rs"
+test = false
+doc = false
+bench = false
