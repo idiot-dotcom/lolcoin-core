@@ -36,8 +36,7 @@ pub fn signing_message(
     if output_keys.len() != tx.outputs.len() {
         return Err(AuthorizationError::InvalidOutputKeys);
     }
-    let inputs =
-        u32::try_from(tx.inputs.len()).map_err(|_| AuthorizationError::TooManyElements)?;
+    let inputs = u32::try_from(tx.inputs.len()).map_err(|_| AuthorizationError::TooManyElements)?;
     let outputs =
         u32::try_from(tx.outputs.len()).map_err(|_| AuthorizationError::TooManyElements)?;
 
