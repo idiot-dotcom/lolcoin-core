@@ -2,13 +2,13 @@
 //! Состояние и высоту предоставляет вызывающий код из проверенной истории.
 
 use crate::authorization::{hash_body_commitment, signature_message_for_commitment, SigningOutput};
+use crate::transaction::{estimated_wire_size, MAX_TRANSACTION_SIZE};
 use crate::COINBASE_MATURITY;
 use ed25519_dalek::{Signature, VerifyingKey};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const TRANSFER_VERSION: u32 = 1;
 const ED25519_CONDITION: u8 = 1;
-const MAX_TRANSFER_SIZE: u128 = 1_000_000;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct OutPoint {
@@ -75,8 +75,7 @@ impl Transfer {
             u32::try_from(self.outputs.len()).map_err(|_| TransferError::TooLarge)?;
         let _ = (input_count, output_count);
         // 12 байт заголовка, 100 на вход с подписью, 41 на выход с типом условия.
-        let size = 12u128 + 100 * self.inputs.len() as u128 + 41 * self.outputs.len() as u128;
-        if size > MAX_TRANSFER_SIZE {
+        if estimated_wire_size(self.inputs.len(), self.outputs.len()) > MAX_TRANSACTION_SIZE {
             return Err(TransferError::TooLarge);
         }
         Ok(())

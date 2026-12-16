@@ -3,7 +3,11 @@
 use crate::block::HASH_SIZE;
 use std::collections::HashSet;
 
-const MAX_TRANSACTION_SIZE: u128 = 1_000_000;
+pub const MAX_TRANSACTION_SIZE: u128 = 1_000_000;
+
+pub(crate) fn estimated_wire_size(input_count: usize, output_count: usize) -> u128 {
+    12u128 + 100 * input_count as u128 + 41 * output_count as u128
+}
 
 /// Ссылка на конкретный выход предыдущей транзакции.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -59,8 +63,7 @@ impl Transaction {
         u32::try_from(self.inputs.len()).map_err(|_| TransactionError::TooLarge)?;
         u32::try_from(self.outputs.len()).map_err(|_| TransactionError::TooLarge)?;
         // Ограничиваем работу до HashSet и проверки авторизации.
-        let size = 12u128 + 100 * self.inputs.len() as u128 + 41 * self.outputs.len() as u128;
-        if size > MAX_TRANSACTION_SIZE {
+        if estimated_wire_size(self.inputs.len(), self.outputs.len()) > MAX_TRANSACTION_SIZE {
             return Err(TransactionError::TooLarge);
         }
 

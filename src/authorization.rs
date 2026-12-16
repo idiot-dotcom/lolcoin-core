@@ -1,12 +1,13 @@
 //! Черновой формат подписи Devnet. Не является валидатором UTXO.
 
 use crate::signature::verify_signature;
-use crate::transaction::{Transaction, TransactionError};
+use crate::transaction::{
+    estimated_wire_size, Transaction, TransactionError, MAX_TRANSACTION_SIZE,
+};
 use sha2::{Digest, Sha256};
 
 const BODY_DOMAIN: &[u8] = b"LOLCOIN/TX-BODY/V1";
 const SIGN_DOMAIN: &[u8] = b"LOLCOIN/TX-SIGN/V1";
-const MAX_TRANSACTION_SIZE: u128 = 1_000_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthorizationError {
@@ -39,8 +40,7 @@ pub fn canonical_body(
     }
 
     // Проверяем лимит до обхода входов и создания HashSet в validate_structure.
-    let wire_size = 12u128 + 100 * tx.inputs.len() as u128 + 41 * tx.outputs.len() as u128;
-    if wire_size > MAX_TRANSACTION_SIZE {
+    if estimated_wire_size(tx.inputs.len(), tx.outputs.len()) > MAX_TRANSACTION_SIZE {
         return Err(AuthorizationError::TooLarge);
     }
     tx.validate_structure()
