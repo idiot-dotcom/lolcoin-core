@@ -5,6 +5,7 @@ pub mod block;
 pub mod consensus;
 pub mod difficulty;
 pub mod genesis;
+pub mod mining;
 
 /// Количество минимальных единиц в одном LOL.
 pub const ATOMIC_UNITS_PER_LOL: u64 = 100_000_000;
