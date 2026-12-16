@@ -73,7 +73,8 @@ fuzz_target!(|input: (u8, u64, u64, u16)| {
         signatures.clear();
     }
 
-    let result = tx.apply(NETWORK, height, &signatures, &mut coins);
+    let apply_height = if mode % 11 == 8 { 105 } else { height };
+    let result = tx.apply(NETWORK, apply_height, &signatures, &mut coins);
     let expected_error = match mode % 11 {
         1 if amount == 0 => Some(TransferError::InvalidAmount),
         1 if amount > 100 => Some(TransferError::Overspend),

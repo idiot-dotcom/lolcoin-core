@@ -1,7 +1,7 @@
 name: Devnet QA
 on:
   push:
-    branches: [main]
+    branches: [main, "qa/**"]
   pull_request:
   workflow_dispatch:
 permissions:
