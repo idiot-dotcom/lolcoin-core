@@ -129,3 +129,18 @@ fn empty_and_oversized_transfers_are_rejected() {
     tx.outputs = vec![output(1, 1); 25_000];
     assert_eq!(tx.digest(NET), Err(TransferError::TooLarge));
 }
+
+#[test]
+fn rejects_coin_created_after_candidate_height_atomically() {
+    let (tx, mut coins) = setup();
+    for coin in coins.values_mut() {
+        coin.coinbase = false;
+    }
+    let signatures = signed(&tx);
+    let before = coins.clone();
+    assert_eq!(
+        tx.apply(NET, 4, &signatures, &mut coins),
+        Err(TransferError::Immature)
+    );
+    assert_eq!(coins, before);
+}
