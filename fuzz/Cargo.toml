@@ -1,0 +1,19 @@
+[package]
+name = "lolcoin-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+lolcoin-core = { path = ".." }
+
+[[bin]]
+name = "difficulty"
+path = "fuzz_targets/difficulty.rs"
+test = false
+doc = false
+bench = false
