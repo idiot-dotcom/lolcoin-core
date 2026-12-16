@@ -7,6 +7,7 @@ pub mod consensus;
 pub mod difficulty;
 pub mod genesis;
 pub mod mining;
+pub mod signature;
 pub mod transaction;
 pub mod utxo;
 
