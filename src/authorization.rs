@@ -213,6 +213,25 @@ mod tests {
     }
 
     #[test]
+    fn signing_message_matches_independent_field_vector() {
+        let previous = SigningOutput {
+            amount: 0x0102_0304_0506_0708,
+            public_key: [4; 32],
+        };
+        let message = signature_message_for_commitment(&[2; 32], &[3; 32], 0x090a_0b0c, &previous);
+        let mut expected = b"LOLCOIN/TX-SIGN/V1".to_vec();
+        expected.extend_from_slice(&[2; 32]);
+        expected.extend_from_slice(&[3; 32]);
+        expected.extend_from_slice(&[9, 10, 11, 12]);
+        expected.extend_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
+        expected.push(1);
+        expected.extend_from_slice(&[4; 32]);
+
+        assert_eq!(message, expected);
+        assert_eq!(message.len(), 127);
+    }
+
+    #[test]
     fn rejects_invalid_index_and_key_count() {
         let tx = sample();
         let previous = SigningOutput {
