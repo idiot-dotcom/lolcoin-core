@@ -2,6 +2,7 @@
 //! Experimental LOLCOIN core. Not a production blockchain.
 
 pub mod block;
+pub mod difficulty;
 
 /// Количество минимальных единиц в одном LOL.
 pub const ATOMIC_UNITS_PER_LOL: u64 = 100_000_000;
