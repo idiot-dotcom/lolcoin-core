@@ -28,4 +28,5 @@ jobs:
       - run: cargo install cargo-fuzz --version 0.13.2 --locked
       - run: cargo +nightly-2026-12-16 fuzz run difficulty -- -max_total_time=30 -max_len=96
       - run: cargo +nightly-2026-12-16 fuzz run admission -- -max_total_time=30 -max_len=25
+      - run: cargo +nightly-2026-12-16 fuzz run history -- -max_total_time=30 -max_len=26
       - run: git diff --exit-code -- Cargo.lock fuzz/Cargo.lock

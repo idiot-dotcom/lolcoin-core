@@ -1,0 +1,31 @@
+# LOLCOIN Core · Devnet
+
+[Русский](README.md)
+
+This Rust prototype validates a single in-memory chain of SHA-256 proof-of-work headers. It has no persistent database, P2P network, fork choice or wallet. Do not use it for funds.
+
+## Run checks
+
+Install Rust 1.100.1 with rustfmt and Clippy. Run from the repository root.
+
+```sh
+cargo +1.100.1 fmt --all -- --check
+cargo +1.100.1 clippy --locked --all-targets -- -D warnings
+cargo +1.100.1 test --locked --all-targets
+cargo +1.100.1 test --locked --release --test chain_load -- --ignored --nocapture --test-threads=1
+cargo +1.100.1 test --locked --release --test soak -- --ignored --nocapture
+```
+
+The last command runs for at least two hours. Each round creates and validates 100,000 headers in a fresh chain inside the same process. The separate million-header test revalidates the growing chain every 250,000 headers. See [Devnet QA](.github/workflows/quality.yml) for the exact audit and fuzz commands.
+
+## Trust boundaries
+
+All peers must share a fixed Unix start time and check their genesis hash. Use Chain::with_start_time and chain.anchor() for a dated network. Chain::new uses synthetic time starting at zero. Headers must exceed the median of up to 11 prior timestamps. Chain::append enforces a two-hour future limit. Never take the reference clock from a peer. Chain::validate rechecks historical rules without reapplying the local clock.
+
+ASERT uses 60-second spacing and a 3,600-second half-life. Reference tests cover both the BCHN arithmetic and independent LOLCOIN schedules. The fuzz targets cover difficulty and first-header admission and median-time windows, not an entire node.
+
+## Experimental transfers
+
+The transfer module is independent of headers. Pass a trusted UTXO snapshot, genesis hash and candidate height. The SHA-256 digest binds a devnet tag, genesis hash, input count, ordered outpoints, output count and ordered recipient keys and amounts. Counts and indices are big-endian u32, amounts are big-endian u64 in atomic units. Each input requires a strict Ed25519 signature of the digest. The provisional transaction ID excludes signatures.
+
+Validation precedes mutation. The fee is the input sum minus the output sum. Coinbase outputs require a height difference of at least 100. The module cannot mint coins. The size check only bounds work for already decoded transfers. There is no block-level size enforcement, canonical network decoder, issuance check, Merkle commitment, reorg handling or durable replay protection. The encoding and signing rules are proposals pending review.
