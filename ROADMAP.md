@@ -15,7 +15,8 @@
 - [x] Локальный mempool для подтверждённых входов / Local mempool for confirmed inputs
 - [x] Зависимые переводы и fuzz-тестирование очереди / Mempool dependencies and fuzz testing
 - [x] Явная очистка очереди с сохранением зависимостей / Dependency-aware trimming
-- [ ] Автоматическое вытеснение, multisig и блокировки / Automatic eviction, multisig and locks
+- [x] Автоматическое вытеснение с защитой предков / Automatic eviction with ancestor protection
+- [ ] Multisig и блокировки / Multisig and locks
 - [ ] Долговременное хранение и сетевой запуск / Persistent storage and network deployment
 - [ ] Интеграция, регрессия и ретест открытых дефектов / Integration, regression and defect retests
 

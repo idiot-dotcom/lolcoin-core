@@ -11,6 +11,7 @@ use std::sync::OnceLock;
 struct Fixture {
     chain: Chain,
     txs: Vec<Vec<u8>>,
+    rivals: Vec<Vec<u8>>,
 }
 
 fn setup() -> Fixture {
@@ -18,7 +19,7 @@ fn setup() -> Fixture {
     let key = SigningKey::from_bytes(&[5; 32]);
     let owner = key.verifying_key().to_bytes();
     for height in 1..=100 {
-        let tx = Transaction::Coinbase(height, vec![Output { owner, amount: 500 }]);
+        let tx = Transaction::Coinbase(height, vec![Output { owner, amount: 500 }; 2]);
         let time = height * 60;
         let block = chain.mine_candidate(time, &[tx], 100_000).unwrap();
         chain.append_at(&block, time).unwrap();
@@ -44,14 +45,26 @@ fn setup() -> Fixture {
         coin = Coin { output, height: 101, coinbase: false };
         txs.push(Transaction::Regular(tx, vec![sig]).encode().unwrap());
     }
-    Fixture { chain, txs }
+    let other = OutPoint { index: 1 - origin.index, ..origin };
+    let mut rivals = Vec::new();
+    for fee in [1, 2, 19, 20, 40, 41] {
+        let tx = Transfer {
+            version: 1,
+            inputs: vec![other],
+            outputs: vec![Output { owner, amount: 500 - fee }],
+        };
+        let message = tx.signature_message(net, 0, &chain.utxos()[&other]).unwrap();
+        let sig = key.sign(&message).to_bytes();
+        rivals.push(Transaction::Regular(tx, vec![sig]).encode().unwrap());
+    }
+    Fixture { chain, txs, rivals }
 }
 
 static FIXTURE: OnceLock<Fixture> = OnceLock::new();
 
 fuzz_target!(|data: &[u8]| {
     let Some((&capacity, ops)) = data.split_first() else { return };
-    let Fixture { chain, txs } = FIXTURE.get_or_init(setup);
+    let Fixture { chain, txs, rivals } = FIXTURE.get_or_init(setup);
     let size = txs[0].len();
     let limit = usize::from(capacity % 5) * size + usize::from(capacity / 5);
     let mut pool = Mempool::new(chain, limit);
@@ -86,5 +99,22 @@ fuzz_target!(|data: &[u8]| {
         for (i, bytes) in selected.iter().enumerate() {
             assert_eq!(*bytes, txs[i].as_slice());
         }
+    }
+    // Независимый перевод может вытеснить только последний элемент цепочки.
+    let choice = usize::from(capacity / 5) % rivals.len();
+    let incoming = [1, 2, 19, 20, 40, 41][choice];
+    let fits = (accepted + 1) * size <= limit;
+    let wins = accepted > 0 && incoming > [1, 19, 40, 40][accepted - 1];
+    let rival = rivals[choice].as_slice();
+    assert_eq!(pool.admit(chain, rival).is_ok(), fits || wins);
+    let selected = pool.select(chain, limit).unwrap();
+    assert_eq!(selected.len(), accepted + usize::from(fits));
+    assert_eq!(selected.contains(&rival), fits || wins);
+    assert_eq!(pool.used_bytes(), selected.len() * size);
+    let retained = accepted - usize::from(!fits && wins);
+    let prefix: Vec<_> = selected.into_iter().filter(|b| *b != rival).collect();
+    assert_eq!(prefix.len(), retained);
+    for (i, bytes) in prefix.iter().enumerate() {
+        assert_eq!(*bytes, txs[i].as_slice());
     }
 });

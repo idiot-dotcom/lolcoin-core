@@ -27,6 +27,16 @@ struct Entry {
     inputs: Vec<OutPoint>,
 }
 
+impl Entry {
+    // При лимите блока менее 10 000 входов. Произведение суммы на размер
+    // помещается в u128 и позволяет сравнить ставки без округления.
+    fn rate_cmp(&self, other: &Self) -> std::cmp::Ordering {
+        let left = self.fee * other.bytes.len() as u128;
+        let right = other.fee * self.bytes.len() as u128;
+        left.cmp(&right)
+    }
+}
+
 pub struct Mempool {
     tip: [u8; 32],
     limit: usize,
@@ -66,7 +76,7 @@ impl Mempool {
         if bytes.len() > BLOCK_LIMIT - HEADER_SIZE - 4 - 58 {
             return Err(Error::Wire(WireError::Size));
         }
-        if bytes.len() > self.limit - self.used {
+        if bytes.len() > self.limit {
             return Err(Error::Full);
         }
         let decoded = Transaction::decode(bytes).map_err(Error::Wire)?;
@@ -120,6 +130,11 @@ impl Mempool {
             outputs: tx.outputs,
             inputs: tx.inputs,
         };
+        let free = self.limit - self.used;
+        if bytes.len() > free {
+            let victims = self.eviction_plan(&entry, bytes.len() - free)?;
+            self.remove_entries(&victims);
+        }
         self.order.push(txid);
         self.reserved.extend(entry.inputs.iter().copied());
         self.entries.insert(txid, entry);
@@ -146,31 +161,81 @@ impl Mempool {
             return Ok(Vec::new());
         }
         let keep: BTreeSet<_> = self.prioritized(budget).into_iter().collect();
-        let mut removed = Vec::new();
-        for &id in &self.order {
-            if !keep.contains(&id) {
-                let entry = self.entries.remove(&id).expect("indexed entry");
-                self.used -= entry.bytes.len();
-                for point in entry.inputs {
-                    self.reserved.remove(&point);
-                }
-                removed.push(id);
+        let removed: Vec<_> = self
+            .order
+            .iter()
+            .copied()
+            .filter(|id| !keep.contains(id))
+            .collect();
+        self.remove_entries(&removed);
+        Ok(removed)
+    }
+
+    fn remove_entries(&mut self, ids: &[Txid]) {
+        for id in ids {
+            let entry = self.entries.remove(id).expect("indexed entry");
+            self.used -= entry.bytes.len();
+            for point in entry.inputs {
+                self.reserved.remove(&point);
             }
         }
-        self.order.retain(|id| keep.contains(id));
-        Ok(removed)
+        self.order.retain(|id| self.entries.contains_key(id));
+    }
+
+    // План строится без изменения очереди. Родители нового перевода также
+    // имеют потомка, поэтому их и всех их предков нельзя удалить.
+    fn eviction_plan(&self, incoming: &Entry, mut needed: usize) -> Result<Vec<Txid>, Error> {
+        let entries = self.ranked();
+        let mut ranks = BTreeMap::new();
+        for (rank, &(id, _)) in entries.iter().enumerate() {
+            ranks.insert(*id, rank);
+        }
+        let mut children = vec![0usize; entries.len()];
+        for entry in self.entries.values().chain(std::iter::once(incoming)) {
+            for parent in &entry.parents {
+                children[ranks[parent]] += 1;
+            }
+        }
+        let mut leaves = BTreeSet::new();
+        for (rank, &count) in children.iter().enumerate() {
+            if count == 0 {
+                leaves.insert(rank);
+            }
+        }
+        let mut victims = Vec::new();
+        while let Some(rank) = leaves.pop_last() {
+            let (id, entry) = entries[rank];
+            if !incoming.rate_cmp(entry).is_gt() {
+                break;
+            }
+            victims.push(*id);
+            if entry.bytes.len() >= needed {
+                return Ok(victims);
+            }
+            needed -= entry.bytes.len();
+            for parent in &entry.parents {
+                let index = ranks[parent];
+                children[index] -= 1;
+                if children[index] == 0 {
+                    leaves.insert(index);
+                }
+            }
+        }
+        Err(Error::Full)
+    }
+
+    fn ranked(&self) -> Vec<(&Txid, &Entry)> {
+        let mut entries: Vec<_> = self.entries.iter().collect();
+        entries.sort_unstable_by(|(id_a, a), (id_b, b)| {
+            let by_rate = b.rate_cmp(a);
+            by_rate.then_with(|| id_a.cmp(id_b))
+        });
+        entries
     }
 
     // Для очистки применяем бюджет всей очереди, для майнинга — остаток блока.
     fn prioritized(&self, mut remaining: usize) -> Vec<Txid> {
-        let mut entries: Vec<_> = self.entries.iter().collect();
-        // Сравниваем дроби без округления. При лимите блока число входов меньше
-        // 10 000, поэтому произведение суммы входов на длину помещается в u128.
-        entries.sort_unstable_by(|(id_a, a), (id_b, b)| {
-            let left = a.fee * b.bytes.len() as u128;
-            let right = b.fee * a.bytes.len() as u128;
-            right.cmp(&left).then_with(|| id_a.cmp(id_b))
-        });
+        let entries = self.ranked();
         // В очередь готовых попадают только переводы со всеми выбранными
         // родителями. Индекс в отсортированном массиве задаёт приоритет.
         let mut ready = BTreeSet::new();

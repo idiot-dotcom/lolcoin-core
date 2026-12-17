@@ -241,3 +241,89 @@ fn trimming_releases_only_evicted_inputs() {
     assert_eq!(pool.trim_to(&chain, parent.len()).unwrap(), vec![b]);
     assert_eq!(pool.used_bytes(), parent.len());
 }
+
+#[test]
+fn eviction_requires_strictly_higher_rate_and_valid_signature() {
+    let chain = fixture();
+    let original = spend(&chain, 0, &[490]);
+    let equal = spend(&chain, 1, &[490]);
+    let better = spend(&chain, 1, &[489]);
+    let mut bad = better.clone();
+    bad[90] ^= 1;
+    let mut pool = Mempool::new(&chain, original.len());
+    pool.admit(&chain, &original).unwrap();
+    assert_eq!(pool.admit(&chain, &equal), Err(Error::Full));
+    let error = Error::Invalid(TransferError::InvalidSignature);
+    assert_eq!(pool.admit(&chain, &bad), Err(error));
+    let conflict = spend(&chain, 0, &[1]);
+    assert_eq!(pool.admit(&chain, &conflict), Err(Error::Conflict));
+    let selected = pool.select(&chain, 1000).unwrap();
+    assert_eq!(selected, vec![original.as_slice()]);
+    pool.admit(&chain, &better).unwrap();
+    assert_eq!(pool.used_bytes(), better.len());
+    assert_eq!(pool.select(&chain, 1000).unwrap(), vec![better.as_slice()]);
+    pool.admit(&chain, &conflict).unwrap();
+}
+
+#[test]
+fn partial_eviction_plan_is_discarded_when_space_is_insufficient() {
+    let chain = fixture();
+    let low = spend(&chain, 0, &[499]);
+    let high = spend(&chain, 1, &[490]);
+    // Ставка 11/195 меньше 10/154. Удаление только дешёвого входа не поможет.
+    let large = spend(&chain, 2, &[400, 89]);
+    let limit = low.len() + high.len();
+    let mut pool = Mempool::new(&chain, limit);
+    pool.admit(&chain, &low).unwrap();
+    pool.admit(&chain, &high).unwrap();
+    assert_eq!(pool.admit(&chain, &large), Err(Error::Full));
+    assert_eq!(pool.used_bytes(), limit);
+    let selected = pool.select(&chain, limit).unwrap();
+    assert_eq!(selected, vec![high.as_slice(), low.as_slice()]);
+    let better = spend(&chain, 2, &[400, 50]);
+    pool.admit(&chain, &better).unwrap();
+    assert_eq!(pool.used_bytes(), better.len());
+    assert!(pool.refresh(&chain).is_empty());
+}
+
+#[test]
+fn eviction_protects_all_ancestors_and_removes_leaves_first() {
+    let chain = fixture();
+    let a = spend(&chain, 0, &[499]);
+    let b = child(&chain, &[&a], 497);
+    let c = child(&chain, &[&b], 300);
+    let other = spend(&chain, 1, &[495]);
+    let mut pool = Mempool::new(&chain, a.len() * 3);
+    for bytes in [&a, &b, &other] {
+        pool.admit(&chain, bytes).unwrap();
+    }
+    pool.admit(&chain, &c).unwrap();
+    let order = vec![a.as_slice(), b.as_slice(), c.as_slice()];
+    assert_eq!(pool.select(&chain, 1000).unwrap(), order);
+    let d = child(&chain, &[&c], 1);
+    assert_eq!(pool.admit(&chain, &d), Err(Error::Full));
+    assert_eq!(pool.admit(&chain, &other), Err(Error::Full));
+    assert_eq!(pool.select(&chain, 1000).unwrap(), order);
+    let replacement = spend(&chain, 2, &[1]);
+    pool.admit(&chain, &replacement).unwrap();
+    assert!(pool.refresh(&chain).is_empty());
+    let remaining = vec![replacement.as_slice(), a.as_slice(), b.as_slice()];
+    assert_eq!(pool.select(&chain, 1000).unwrap(), remaining);
+}
+
+#[test]
+fn equal_rate_victim_is_independent_of_arrival_order() {
+    let chain = fixture();
+    let a = spend(&chain, 0, &[499]);
+    let b = spend(&chain, 1, &[499]);
+    let c = spend(&chain, 2, &[490]);
+    for (first, second) in [(&a, &b), (&b, &a)] {
+        let mut pool = Mempool::new(&chain, a.len() + b.len());
+        let x = pool.admit(&chain, first).unwrap();
+        let y = pool.admit(&chain, second).unwrap();
+        let kept = if x < y { first } else { second };
+        pool.admit(&chain, &c).unwrap();
+        let selected = pool.select(&chain, 1000).unwrap();
+        assert_eq!(selected, vec![c.as_slice(), kept.as_slice()]);
+    }
+}
