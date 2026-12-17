@@ -21,3 +21,25 @@ Proposed constraints for testing. 1 ≤ M ≤ N ≤ 16. Integers are unsigned bi
 cargo test --locked --test policy_codec
 cargo +nightly-2026-12-16 fuzz run policy_codec -- -max_total_time=30 -max_len=532
 ```
+
+## Подписи / Signing
+
+[Модуль / Module](../src/policy_signing.rs) · [Тесты / Tests](../tests/policy_signing.rs)
+
+Черновик для обычного перевода. Для каждого входа предыдущий выход берётся из доверенного UTXO. Хеш фиксирует сеть, порядок входов и выходов, суммы и полные условия. Индекс подписываемого входа добавляется к сообщению. Высота применения и MTP проверяются отдельно, поэтому подпись сохраняется при смене вершины цепочки, если остальные данные не изменились.
+
+Draft regular transfer. Resolve previous outputs from trusted UTXOs. The digest covers the network, ordered inputs and outputs, amounts and complete conditions. The message adds the signing input index. Spend height and previous MTP are evaluated separately and may change without invalidating the signature.
+
+Все числа без знака, старший байт первым. Строки ASCII без завершающего нуля. / All integers are unsigned big-endian. ASCII strings have no terminator.
+
+```text
+output = amount_u64 || condition_length_u32 || condition_bytes
+input  = txid_32 || outpoint_index_u32 || previous_output
+body   = input_count_u32 || inputs || output_count_u32 || outputs
+digest = SHA256("LOLCOIN/POLICY-BODY/DRAFT1" || network_32 || body)
+msg    = "LOLCOIN/POLICY-SIGN/DRAFT1" || digest || input_index_u32
+```
+
+Лимит тела подписываемых данных в этом эксперименте составляет 1 000 000 байт с предыдущими выходами. Проверка существования входов, баланса и двойной траты остаётся за вызывающим кодом. Формат транзакций Devnet v1 без изменений.
+
+The experimental signing body budget is 1,000,000 bytes including previous outputs. The caller must validate input existence, balance and double spending. Devnet v1 encoding remains unchanged.

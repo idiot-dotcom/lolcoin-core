@@ -19,6 +19,7 @@
 - [x] [TASK-004](https://github.com/idiot-dotcom/lolcoin-core/issues/25) — изолированная проверка мультиподписи и блокировок / Standalone multisig and lock checks
 - [x] Linux CI с OpenSSL 3 проверяет все 8 комбинаций подписантов для каждого порога из трёх. Fuzz-цель policy сверяет блокировки и подписи с отдельной моделью. / Linux CI requires OpenSSL 3 for all signer subsets at each threshold. The policy fuzz target checks locks and proofs against a separate model.
 - [x] [Черновой кодек условий / Draft condition codec](docs/POLICY_CODEC.md) и fuzz-тест / and fuzz test
+- [x] Прототип подписи условий всех входов и выходов / Draft signing of all input and output conditions
 - [ ] Согласовать формат и подключение условий к UTXO, Chain и mempool / Review encoding and integrate with UTXO, Chain and mempool
 - [ ] Долговременное хранение и сетевой запуск / Persistent storage and network deployment
 - [ ] Интеграция, регрессия и ретест открытых дефектов / Integration, regression and defect retests
