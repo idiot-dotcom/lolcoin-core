@@ -11,6 +11,8 @@
 - [ ] [TASK-002](https://github.com/idiot-dotcom/lolcoin-core/issues/20) — согласовать формат, txid, Merkle, Genesis и выпуск / approve encoding, txid, Merkle, genesis and issuance
 - [x] Прототип проверки тела блока, декодер и Merkle / Block body checks, decoder and Merkle prototype
 - [x] Локальная Devnet v1 без премайна, корень в заголовке / Local Devnet v1 with empty genesis and committed transactions
+- [x] В PR #11 добавлены проверки эмиссии, комиссий и блока предельного размера / Issuance, fees and full block tests in PR #11
+- [ ] Mempool, multisig, блокировки по высоте и времени / Mempool, multisig, height and time locks
 - [ ] Долговременное хранение и сетевой запуск / Persistent storage and network deployment
 - [ ] Интеграция, регрессия и ретест открытых дефектов / Integration, regression and defect retests
 
