@@ -1,5 +1,7 @@
 # Transactions and UTXO — draft specification
 
+The isolated Devnet prototype now includes the transaction kind in the body. Regenerate earlier txids and signatures. The codec, Merkle tree and non-genesis body checks are implemented in [wire.rs](../src/wire.rs). Chain still uses the original 52-byte header. Genesis, premine and activation remain pending. [Python vectors](../tests/wire_vectors.py) independently check the encoding and hashes.
+
 Status: Devnet proposal; not an approved consensus format.
 Basis: SPECIFICATION.md. Real funds are not supported.
 

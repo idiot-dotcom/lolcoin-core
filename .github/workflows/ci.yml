@@ -16,6 +16,11 @@ jobs:
       - run: cargo +1.100.1 fmt --all -- --check
       - run: cargo +1.100.1 clippy --locked --all-targets -- -D warnings
       - run: cargo +1.100.1 test --locked --all-targets
+      - name: Cross-check v1 bytes with Python
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo +1.100.1 test --locked --test wire -- --exact wire_vectors --nocapture | python3 tests/wire_vectors.py
       - name: Devnet load test
         timeout-minutes: 5
         run: |

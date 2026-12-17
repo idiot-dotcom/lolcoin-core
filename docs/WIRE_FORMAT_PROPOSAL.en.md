@@ -40,7 +40,7 @@ Proposed v1 wire layout:
 
 All integers are unsigned big-endian. The first Ed25519 condition uses code 1. The number of signatures must equal the number of inputs. Signatures are proposed at the end so the data shared by all input signatures has one unambiguous representation.
 
-The current prototype body has no transaction-kind byte. If approved, update body encoding, its domain, and test vectors together before activation.
+The isolated Devnet prototype now includes the transaction kind in the body. Regenerate earlier txids and signatures. The codec, Merkle tree and non-genesis body checks are implemented in [wire.rs](../src/wire.rs). Chain still uses the original 52-byte header. Genesis, premine and activation remain pending. [Python vectors](../tests/wire_vectors.py) independently check the encoding and hashes.
 
 ### 3. Txid and signature message
 

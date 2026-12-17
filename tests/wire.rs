@@ -147,3 +147,60 @@ fn merkle_odd_leaf_and_signature_commitment() {
     tx[90] ^= 1;
     assert_ne!(merkle_root(NET, &[b"a", b"b", &tx]), Ok(expected));
 }
+
+// Байтовые векторы для независимой сверки в CI. Ключ и подпись синтетические.
+#[test]
+fn wire_vectors() {
+    fn emit(name: &str, bytes: &[u8]) {
+        println!("VECTOR {name} {bytes:02x?}");
+    }
+
+    let out = Output {
+        owner: [4; 32],
+        amount: 5,
+    };
+    let previous = Coin {
+        output: out,
+        height: 1,
+        coinbase: false,
+    };
+    let tx = Transfer {
+        version: 1,
+        inputs: vec![OutPoint {
+            txid: [3; 32],
+            index: 2,
+        }],
+        outputs: vec![out],
+    };
+    emit("body", &tx.encode_body().unwrap());
+    emit("txid", &tx.txid(NET).unwrap());
+    let message = tx.signature_message(NET, 0, &previous).unwrap();
+    emit("message", &message);
+    let regular = Transaction::Regular(tx, vec![[6; 64]]).encode().unwrap();
+    let cb = Transaction::Coinbase(101, vec![out]).encode().unwrap();
+    emit("regular", &regular);
+    emit("coinbase", &cb);
+    let mut altered = regular.clone();
+    altered[90] ^= 1;
+    let leaves = [cb.as_slice(), regular.as_slice(), altered.as_slice()];
+    for n in 0..=3 {
+        let root = merkle_root(NET, &leaves[..n]).unwrap();
+        emit(&format!("root{n}"), &root);
+    }
+}
+
+#[test]
+fn wrong_root_or_bad_signature_preserves_utxos() {
+    let (mut coins, mut tx) = fixture();
+    let before = coins.clone();
+    let cb = reward(BLOCK_SUBSIDY);
+    let root = merkle_root(NET, &[&cb, &tx]).unwrap();
+    tx[90] ^= 1;
+    let body = [&2u32.to_be_bytes()[..], &cb, &tx].concat();
+    let result = apply_body(NET, 101, root, &body, &mut coins);
+    assert_eq!(result, Err(Error::Root));
+    assert_eq!(coins, before);
+    let bad = Error::Transfer(TransferError::InvalidSignature);
+    assert_eq!(apply(&[&cb, &tx], &mut coins), Err(bad));
+    assert_eq!(coins, before);
+}
