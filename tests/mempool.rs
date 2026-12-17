@@ -1,7 +1,7 @@
 use ed25519_dalek::{Signer, SigningKey};
 use lolcoin_core::devnet::Chain;
 use lolcoin_core::mempool::{Error, Mempool};
-use lolcoin_core::transfer::{Output, Transfer, TransferError};
+use lolcoin_core::transfer::{Coin, OutPoint, Output, Transfer, TransferError};
 use lolcoin_core::wire::Transaction;
 
 fn key() -> SigningKey {
@@ -112,4 +112,101 @@ fn refresh_releases_spent_inputs_and_preserves_valid_entries() {
     append(&mut chain, Some(selected[0]));
     assert_eq!(pool.refresh(&chain).len(), 1);
     assert_eq!(pool.used_bytes(), 0);
+}
+
+fn child(chain: &Chain, parents: &[&[u8]], amount: u64) -> Vec<u8> {
+    let net = chain.network_id();
+    let mut inputs = Vec::new();
+    let mut coins = Vec::new();
+    for bytes in parents {
+        let Transaction::Regular(tx, _) = Transaction::decode(bytes).unwrap() else {
+            unreachable!()
+        };
+        let txid = tx.txid(net).unwrap();
+        inputs.push(OutPoint { txid, index: 0 });
+        coins.push(Coin {
+            output: tx.outputs[0],
+            height: chain.height() + 1,
+            coinbase: false,
+        });
+    }
+    let tx = Transfer {
+        version: 1,
+        inputs,
+        outputs: vec![output(amount)],
+    };
+    let mut signatures = Vec::new();
+    for (i, coin) in coins.iter().enumerate() {
+        let msg = tx.signature_message(net, i as u32, coin).unwrap();
+        signatures.push(key().sign(&msg).to_bytes());
+    }
+    Transaction::Regular(tx, signatures).encode().unwrap()
+}
+
+#[test]
+fn dependent_spend_survives_parent_confirmation() {
+    let mut chain = fixture();
+    let parent = spend(&chain, 0, &[499]);
+    let next = child(&chain, &[&parent], 400);
+    let mut pool = Mempool::new(&chain, 1000);
+    let missing = Error::Invalid(TransferError::Missing);
+    assert_eq!(pool.admit(&chain, &next), Err(missing));
+    let id = pool.admit(&chain, &parent).unwrap();
+    pool.admit(&chain, &next).unwrap();
+    let other = child(&chain, &[&parent], 399);
+    assert_eq!(pool.admit(&chain, &other), Err(Error::Conflict));
+    let single = pool.select(&chain, parent.len()).unwrap();
+    assert_eq!(single, vec![parent.as_slice()]);
+    append(&mut chain, Some(&parent));
+    let removed = pool.refresh(&chain);
+    assert_eq!(removed.len(), 1);
+    assert_eq!(removed[0].0, id);
+    assert_eq!(pool.select(&chain, 500).unwrap(), vec![next.as_slice()]);
+    append(&mut chain, Some(&next));
+    pool.refresh(&chain);
+    assert_eq!(pool.used_bytes(), 0);
+}
+
+#[test]
+fn multiple_parents_precede_high_fee_child_in_a_valid_block() {
+    let mut chain = fixture();
+    let a = spend(&chain, 0, &[499]);
+    let b = spend(&chain, 1, &[498]);
+    let c = child(&chain, &[&a, &b], 900);
+    let mut pool = Mempool::new(&chain, 1000);
+    for bytes in [&a, &b, &c] {
+        pool.admit(&chain, bytes).unwrap();
+    }
+    assert!(pool.refresh(&chain).is_empty());
+    let order = vec![b.as_slice(), a.as_slice(), c.as_slice()];
+    let limit = pool.used_bytes();
+    assert_eq!(pool.select(&chain, limit - 1).unwrap(), order[..2]);
+    let selected = pool.select(&chain, limit).unwrap();
+    assert_eq!(selected, order);
+    let mut txs = vec![Transaction::Coinbase(101, vec![output(500)])];
+    for bytes in selected {
+        txs.push(Transaction::decode(bytes).unwrap());
+    }
+    let block = chain.mine_candidate(6060, &txs, 100_000).unwrap();
+    assert_eq!(chain.append_at(&block, 6060), Ok(100));
+    assert_eq!(pool.refresh(&chain).len(), 3);
+    assert_eq!(pool.used_bytes(), 0);
+}
+
+#[test]
+fn conflicting_block_removes_descendants_and_keeps_other_spends() {
+    let mut chain = fixture();
+    let a = spend(&chain, 0, &[490]);
+    let b = child(&chain, &[&a], 480);
+    let c = child(&chain, &[&b], 470);
+    let other = spend(&chain, 1, &[460]);
+    let conflict = spend(&chain, 0, &[450]);
+    let mut pool = Mempool::new(&chain, 1000);
+    for bytes in [&a, &b, &c, &other] {
+        pool.admit(&chain, bytes).unwrap();
+    }
+    append(&mut chain, Some(&conflict));
+    assert_eq!(pool.refresh(&chain).len(), 3);
+    assert_eq!(pool.used_bytes(), other.len());
+    assert_eq!(pool.select(&chain, 1000).unwrap(), vec![other.as_slice()]);
 }

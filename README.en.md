@@ -51,6 +51,8 @@ cargo +1.100.1 test --locked --release --test devnet_issuance -- --ignored --noc
 
 ## Devnet v1 queue
 
-The local Mempool accepts signed regular transfers with confirmed inputs at the next height. The caller limits serialized bytes excluding index overhead. The first accepted spend reserves its inputs. The queue rejects conflicts, duplicates and entries that do not fit. It does not replace or evict entries.
+The local Mempool accepts signed regular transfers at the next height. Inputs may reference the chain or earlier accepted transactions. Resubmit a child after its missing parent arrives. The caller limits serialized bytes excluding index overhead. The first accepted spend reserves its inputs. The queue rejects conflicts, duplicates and entries that do not fit. It does not replace or evict entries.
 
-Call refresh after a tip change. Until then admit and select return StaleTip. Pass select the remaining bytes after subtracting the 84-byte header, 4-byte count and full coinbase. Selection orders transactions by descending fee per byte, then ascending txid. These are local policies only. See [tests](tests/mempool.rs).
+Call refresh after a tip change. Until then admit and select return StaleTip. Pass select the remaining bytes after subtracting the 84-byte header, 4-byte count and full coinbase. Children become eligible only after all parents are selected. Selection orders eligible transactions by descending fee per byte, then ascending txid. These are local policies only. See [tests](tests/mempool.rs).
+
+Refresh rechecks entries in admission order. A confirmed parent leaves the queue while its unspent outputs remain available through the chain. A conflicting block removes the affected branch. The mempool fuzz target compares operations with a four-transfer chain model.

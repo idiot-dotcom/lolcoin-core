@@ -1,8 +1,8 @@
-//! Локальная очередь Devnet v1. Принимает только подтверждённые входы.
+//! Локальная очередь Devnet v1. Родители должны поступать раньше потомков.
 //! Правила приёма в очередь не участвуют в проверке блоков.
 
 use crate::devnet::Chain;
-use crate::transfer::{OutPoint, TransferError};
+use crate::transfer::{Coin, OutPoint, Output, TransferError, Utxos};
 use crate::wire::{Error as WireError, Transaction, BLOCK_LIMIT, HEADER_SIZE};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -22,6 +22,8 @@ pub enum Error {
 struct Entry {
     bytes: Vec<u8>,
     fee: u128,
+    parents: BTreeSet<Txid>,
+    outputs: Vec<Output>,
 }
 
 pub struct Mempool {
@@ -30,6 +32,7 @@ pub struct Mempool {
     used: usize,
     entries: BTreeMap<Txid, Entry>,
     reserved: BTreeSet<OutPoint>,
+    order: Vec<Txid>,
 }
 
 impl Mempool {
@@ -41,6 +44,7 @@ impl Mempool {
             used: 0,
             entries: BTreeMap::new(),
             reserved: BTreeSet::new(),
+            order: Vec::new(),
         }
     }
 
@@ -76,13 +80,45 @@ impl Mempool {
         if tx.inputs.iter().any(|p| self.reserved.contains(p)) {
             return Err(Error::Conflict);
         }
+        // Собираем только нужные выходы. Проверяем совпадения новых ссылок
+        // с цепочкой до вызова общего валидатора на этом частичном снимке.
+        let height = chain.height() + 1;
+        let mut available = Utxos::new();
+        let mut parents = BTreeSet::new();
+        for point in &tx.inputs {
+            if let Some(coin) = chain.utxos().get(point) {
+                available.insert(*point, *coin);
+            } else if let Some(parent) = self.entries.get(&point.txid) {
+                if let Some(&output) = parent.outputs.get(point.index as usize) {
+                    let coin = Coin {
+                        output,
+                        height,
+                        coinbase: false,
+                    };
+                    available.insert(*point, coin);
+                    parents.insert(point.txid);
+                }
+            }
+        }
+        for i in 0..tx.outputs.len() {
+            let point = OutPoint {
+                txid,
+                index: i as u32,
+            };
+            if chain.utxos().contains_key(&point) {
+                return Err(Error::Invalid(TransferError::Collision));
+            }
+        }
         let (_, fee) = tx
-            .validate(network, chain.height() + 1, &signatures, chain.utxos())
+            .validate(network, height, &signatures, &available)
             .map_err(Error::Invalid)?;
         let entry = Entry {
             bytes: bytes.to_vec(),
             fee,
+            parents,
+            outputs: tx.outputs,
         };
+        self.order.push(txid);
         self.reserved.extend(tx.inputs);
         self.entries.insert(txid, entry);
         self.used += bytes.len();
@@ -101,11 +137,35 @@ impl Mempool {
             let right = b.fee * a.bytes.len() as u128;
             right.cmp(&left).then_with(|| id_a.cmp(id_b))
         });
+        // В очередь готовых попадают только переводы со всеми выбранными
+        // родителями. Индекс в отсортированном массиве задаёт приоритет.
+        let mut ready = BTreeSet::new();
+        let mut children: BTreeMap<Txid, Vec<usize>> = BTreeMap::new();
+        let mut pending = Vec::with_capacity(entries.len());
+        for (rank, (_, entry)) in entries.iter().enumerate() {
+            pending.push(entry.parents.len());
+            if entry.parents.is_empty() {
+                ready.insert(rank);
+            }
+            for id in &entry.parents {
+                children.entry(*id).or_default().push(rank);
+            }
+        }
         let mut selected = Vec::new();
-        for (_, entry) in entries {
-            if entry.bytes.len() <= remaining {
-                remaining -= entry.bytes.len();
-                selected.push(entry.bytes.as_slice());
+        while let Some(rank) = ready.pop_first() {
+            let (id, entry) = entries[rank];
+            if entry.bytes.len() > remaining {
+                continue;
+            }
+            remaining -= entry.bytes.len();
+            selected.push(entry.bytes.as_slice());
+            if let Some(ranks) = children.get(id) {
+                for &child in ranks {
+                    pending[child] -= 1;
+                    if pending[child] == 0 {
+                        ready.insert(child);
+                    }
+                }
             }
         }
         Ok(selected)
@@ -115,7 +175,9 @@ impl Mempool {
     pub fn refresh(&mut self, chain: &Chain) -> Vec<(Txid, Error)> {
         let mut next = Self::new(chain, self.limit);
         let mut removed = Vec::new();
-        for (&id, entry) in &self.entries {
+        // Порядок поступления сохраняет зависимости независимо от порядка txid.
+        for &id in &self.order {
+            let entry = &self.entries[&id];
             if let Err(error) = next.admit(chain, &entry.bytes) {
                 removed.push((id, error));
             }
