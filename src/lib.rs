@@ -11,6 +11,7 @@ pub mod genesis;
 pub mod mempool;
 pub mod mining;
 pub mod policy;
+pub mod policy_codec;
 pub mod signature;
 pub mod transaction;
 pub mod transfer;
