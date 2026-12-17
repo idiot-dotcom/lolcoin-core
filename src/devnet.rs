@@ -159,7 +159,9 @@ impl Chain {
         if block.len() > BLOCK_LIMIT {
             return Err(Error::Size);
         }
-        let (bytes, body) = block.split_first_chunk::<HEADER_SIZE>().ok_or(Error::Size)?;
+        let (bytes, body) = block
+            .split_first_chunk::<HEADER_SIZE>()
+            .ok_or(Error::Size)?;
         let header = Header::decode(bytes);
         if header.version != 1 {
             return Err(Error::Consensus(UnsupportedVersion));
