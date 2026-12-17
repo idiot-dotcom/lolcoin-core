@@ -134,8 +134,6 @@ mod tests {
             Err(UtxoError::Structure(TransactionError::DuplicateInput))
         );
     }
-}
-
 
     #[test]
     fn sums_multiple_inputs_above_u64_maximum() {
@@ -168,3 +166,4 @@ mod tests {
 
         assert_eq!(check_balance(&tx, &entries, 0), Ok(u128::from(u64::MAX)));
     }
+}
