@@ -59,7 +59,7 @@ fuzz_target!(|data: &[u8]| {
     let mut accepted = 0;
     for &op in ops.iter().take(16) {
         let index = usize::from(op % 4);
-        match (op / 4) % 3 {
+        match (op / 4) % 4 {
             0 => {
                 let valid = index == accepted && (accepted + 1) * size <= limit;
                 assert_eq!(pool.admit(chain, &txs[index]).is_ok(), valid);
@@ -70,7 +70,14 @@ fuzz_target!(|data: &[u8]| {
                 *damaged.last_mut().unwrap() ^= 1;
                 assert!(pool.admit(chain, &damaged).is_err());
             }
-            _ => assert!(pool.refresh(chain).is_empty()),
+            2 => assert!(pool.refresh(chain).is_empty()),
+            _ => {
+                let target = usize::from(op / 16) * 64;
+                let retained = accepted.min(target / size);
+                let removed = pool.trim_to(chain, target).unwrap();
+                assert_eq!(removed.len(), accepted - retained);
+                accepted = retained;
+            }
         }
         assert_eq!(pool.used_bytes(), accepted * size);
         let budget = usize::from(op) * 3;

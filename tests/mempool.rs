@@ -210,3 +210,34 @@ fn conflicting_block_removes_descendants_and_keeps_other_spends() {
     assert_eq!(pool.used_bytes(), other.len());
     assert_eq!(pool.select(&chain, 1000).unwrap(), vec![other.as_slice()]);
 }
+
+#[test]
+fn trimming_releases_only_evicted_inputs() {
+    let mut chain = fixture();
+    let parent = spend(&chain, 0, &[499]);
+    let next = child(&chain, &[&parent], 300);
+    let independent = spend(&chain, 1, &[490]);
+    let replacement = spend(&chain, 0, &[450]);
+    let mut pool = Mempool::new(&chain, 1000);
+    let a = pool.admit(&chain, &parent).unwrap();
+    let b = pool.admit(&chain, &next).unwrap();
+    pool.admit(&chain, &independent).unwrap();
+    let before = pool.used_bytes();
+    assert!(pool.trim_to(&chain, before).unwrap().is_empty());
+    let removed = pool.trim_to(&chain, independent.len()).unwrap();
+    assert_eq!(removed, vec![a, b]);
+    assert_eq!(pool.used_bytes(), independent.len());
+    pool.admit(&chain, &replacement).unwrap();
+    let other = spend(&chain, 1, &[430]);
+    assert_eq!(pool.admit(&chain, &other), Err(Error::Conflict));
+    append(&mut chain, None);
+    assert_eq!(pool.trim_to(&chain, 0), Err(Error::StaleTip));
+    assert_eq!(pool.used_bytes(), independent.len() + replacement.len());
+    assert!(pool.refresh(&chain).is_empty());
+    assert_eq!(pool.trim_to(&chain, 0).unwrap().len(), 2);
+    assert_eq!(pool.used_bytes(), 0);
+    pool.admit(&chain, &parent).unwrap();
+    pool.admit(&chain, &next).unwrap();
+    assert_eq!(pool.trim_to(&chain, parent.len()).unwrap(), vec![b]);
+    assert_eq!(pool.used_bytes(), parent.len());
+}

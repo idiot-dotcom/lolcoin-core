@@ -24,6 +24,7 @@ struct Entry {
     fee: u128,
     parents: BTreeSet<Txid>,
     outputs: Vec<Output>,
+    inputs: Vec<OutPoint>,
 }
 
 pub struct Mempool {
@@ -117,9 +118,10 @@ impl Mempool {
             fee,
             parents,
             outputs: tx.outputs,
+            inputs: tx.inputs,
         };
         self.order.push(txid);
-        self.reserved.extend(tx.inputs);
+        self.reserved.extend(entry.inputs.iter().copied());
         self.entries.insert(txid, entry);
         self.used += bytes.len();
         Ok(txid)
@@ -128,7 +130,39 @@ impl Mempool {
     /// Бюджет задаётся после вычета заголовка, счётчика и фактической coinbase.
     pub fn select(&self, chain: &Chain, budget: usize) -> Result<Vec<&[u8]>, Error> {
         self.check_tip(chain)?;
-        let mut remaining = budget.min(BLOCK_LIMIT - HEADER_SIZE - 4 - 58);
+        let budget = budget.min(BLOCK_LIMIT - HEADER_SIZE - 4 - 58);
+        let ids = self.prioritized(budget);
+        Ok(ids
+            .iter()
+            .map(|id| self.entries[id].bytes.as_slice())
+            .collect())
+    }
+
+    /// Разовая очистка до заданного объёма без изменения лимита приёма.
+    /// Сохраняем зависимости и освобождаем входы удалённых переводов.
+    pub fn trim_to(&mut self, chain: &Chain, budget: usize) -> Result<Vec<Txid>, Error> {
+        self.check_tip(chain)?;
+        if self.used <= budget {
+            return Ok(Vec::new());
+        }
+        let keep: BTreeSet<_> = self.prioritized(budget).into_iter().collect();
+        let mut removed = Vec::new();
+        for &id in &self.order {
+            if !keep.contains(&id) {
+                let entry = self.entries.remove(&id).expect("indexed entry");
+                self.used -= entry.bytes.len();
+                for point in entry.inputs {
+                    self.reserved.remove(&point);
+                }
+                removed.push(id);
+            }
+        }
+        self.order.retain(|id| keep.contains(id));
+        Ok(removed)
+    }
+
+    // Для очистки применяем бюджет всей очереди, для майнинга — остаток блока.
+    fn prioritized(&self, mut remaining: usize) -> Vec<Txid> {
         let mut entries: Vec<_> = self.entries.iter().collect();
         // Сравниваем дроби без округления. При лимите блока число входов меньше
         // 10 000, поэтому произведение суммы входов на длину помещается в u128.
@@ -158,7 +192,7 @@ impl Mempool {
                 continue;
             }
             remaining -= entry.bytes.len();
-            selected.push(entry.bytes.as_slice());
+            selected.push(*id);
             if let Some(ranks) = children.get(id) {
                 for &child in ranks {
                     pending[child] -= 1;
@@ -168,7 +202,7 @@ impl Mempool {
                 }
             }
         }
-        Ok(selected)
+        selected
     }
 
     /// После смены вершины заново проверяем переводы и возвращаем причины удаления.

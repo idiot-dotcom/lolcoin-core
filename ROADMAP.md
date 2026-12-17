@@ -14,7 +14,8 @@
 - [x] В PR #11 добавлены проверки эмиссии, комиссий и блока предельного размера / Issuance, fees and full block tests in PR #11
 - [x] Локальный mempool для подтверждённых входов / Local mempool for confirmed inputs
 - [x] Зависимые переводы и fuzz-тестирование очереди / Mempool dependencies and fuzz testing
-- [ ] Вытеснение при переполнении, multisig и блокировки / Eviction, multisig and locks
+- [x] Явная очистка очереди с сохранением зависимостей / Dependency-aware trimming
+- [ ] Автоматическое вытеснение, multisig и блокировки / Automatic eviction, multisig and locks
 - [ ] Долговременное хранение и сетевой запуск / Persistent storage and network deployment
 - [ ] Интеграция, регрессия и ретест открытых дефектов / Integration, regression and defect retests
 
