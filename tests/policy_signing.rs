@@ -46,10 +46,7 @@ fn inputs(condition: &Condition) -> [Input<'_>; 2] {
 }
 
 fn outputs(condition: &Condition) -> [Output<'_>; 2] {
-    [60, 39].map(|amount| Output {
-        amount,
-        condition,
-    })
+    [60, 39].map(|amount| Output { amount, condition })
 }
 
 fn sign(tx: &Signing<'_>) -> Vec<Proof> {
