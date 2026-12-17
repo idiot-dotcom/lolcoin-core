@@ -135,3 +135,39 @@ mod tests {
         );
     }
 }
+
+
+    #[test]
+    fn sums_multiple_inputs_above_u64_maximum() {
+        let first = OutPoint {
+            transaction_id: [1; 32],
+            output_index: 0,
+        };
+        let second = OutPoint {
+            transaction_id: [2; 32],
+            output_index: 0,
+        };
+        let tx = Transaction {
+            version: 1,
+            inputs: vec![
+                TxInput {
+                    previous_output: first,
+                },
+                TxInput {
+                    previous_output: second,
+                },
+            ],
+            outputs: vec![TxOutput { amount: u64::MAX }],
+        };
+        let entry = || UtxoEntry {
+            output: TxOutput { amount: u64::MAX },
+            created_height: 0,
+            is_coinbase: false,
+        };
+        let entries = HashMap::from([(first, entry()), (second, entry())]);
+
+        assert_eq!(
+            check_balance(&tx, &entries, 0),
+            Ok(u128::from(u64::MAX))
+        );
+    }
