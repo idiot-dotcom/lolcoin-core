@@ -34,4 +34,5 @@ jobs:
       - run: cargo +nightly-2026-12-16 fuzz run transfer_batch -- -max_total_time=30 -max_len=8
       - run: cargo +nightly-2026-12-16 fuzz run wire -- -max_total_time=30 -max_len=4096
       - run: cargo +nightly-2026-12-16 fuzz run mempool -- -max_total_time=30 -max_len=17
+      - run: cargo +nightly-2026-12-16 fuzz run policy -- -max_total_time=30 -max_len=12
       - run: git diff --exit-code -- Cargo.lock fuzz/Cargo.lock
