@@ -2,7 +2,7 @@
 
 **Status:** draft for Product Owner review. This proposal does not change consensus and must not be treated by nodes as a network rule.
 
-Related material: [Transactions and UTXO](TRANSACTIONS.md), [Signatures](SIGNATURES.md), [TASK-002](https://github.com/idiot-dotcom/lolcoin-core/issues/20).
+Related material: [Transactions and UTXO](TRANSACTIONS.en.md), [Signatures](SIGNATURES.en.md), [TASK-002](https://github.com/idiot-dotcom/lolcoin-core/issues/20).
 
 ## Goal
 
@@ -79,6 +79,10 @@ For v1, do not add separate consensus count limits if the block size and safe pa
 - no bytes remain after the declared transactions are read.
 
 If a separate item-count limit is needed, specify it before implementation.
+
+### Genesis dependency to resolve before implementation
+
+If genesis includes a premine transaction, its leaf cannot depend on the final genesis hash. The hash already depends on the root. For review, use a separate genesis leaf domain with no network_id, commit to the complete allocation bytes and unlock heights, then derive network_id from the mined header. Define genesis outpoints only after that step. Keep ordinary block leaves network-bound. Specify the exact encoding and independent vectors before activation. This option is pending approval.
 
 ### 6. Coinbase and issuance
 

@@ -5,41 +5,56 @@ Status: Draft for review; not an active consensus rule.
 ## Model
 
 The first proposed spending condition is one Ed25519 public key (32 bytes).
-Each input signature is 64 bytes. The key comes from the trusted UTXO,
+Each input signature is 64 bytes. The key and amount come from the trusted UTXO,
 not from data supplied by the spending transaction.
 Multisig and time locks remain separate future spending-condition types.
 
-## Proposed v1 signing message
+## Canonical v1 body
 
-The proposal signs the following bytes directly with ordinary Ed25519
-and strict verification, without a separate pre-hash.
-All integers are unsigned, big-endian. Element order is preserved.
+All integers are unsigned and big-endian. Preserve input and output order.
 
-| Field | Size |
+| Field | Bytes |
 |---|---:|
-| ASCII `LOLCOIN/TX-SIGN/V1` | 18 |
-| Network identifier (trusted genesis hash) | 32 |
 | Transaction version | 4 |
 | Input count | 4 |
-| Each input: txid, output index | 32 + 4 |
+| Each input, previous txid and output index | 32 + 4 |
 | Output count | 4 |
-| Each output: amount, condition type (1), key | 8 + 1 + 32 |
-| Index of the input being signed | 4 |
+| Each output, amount, condition type and key | 8 + 1 + 32 |
+
+Ed25519 uses condition type 1. The body excludes signatures. The prototype
+limits the estimated body plus 64 bytes per input to 1,000,000 bytes.
+The final block limit still requires approval.
+
+The provisional txid is the following body commitment.
+
+`SHA256("LOLCOIN/TX-BODY/V1" || network_id || canonical_body)`
+
+The network identifier is the 32-byte trusted genesis hash. Networks sharing
+a genesis hash have no replay protection from this identifier.
+
+## Input signing message v1
+
+Sign these 127 bytes directly with Ed25519 and use strict verification.
+Do not pre-hash the signing message.
+
+| Field | Bytes |
+|---|---:|
+| ASCII `LOLCOIN/TX-SIGN/V1` | 18 |
+| Network identifier | 32 |
+| Canonical body commitment | 32 |
+| Input index | 4 |
 | Spent UTXO amount | 8 |
-| Spent UTXO condition type (1), key | 1 + 32 |
+| Spent UTXO condition type (1) and key | 1 + 32 |
 
-Signatures are not included in the signed message. Every input and output
-is included so the recipient, amount, or input set cannot be changed.
-The network identifier comes from trusted chain context.
-Different networks must have different genesis blocks; identical genesis
-does not prevent replay between such networks.
+The commitment binds the ordered inputs and outputs to the network.
+The index identifies the input within that transaction.
 
-## Verification
+## Verification and atomicity
 
-First validate structure, size and index limits, UTXO presence, maturity,
-and amounts. Then construct each input's message from the transaction and
-the corresponding trusted UTXO. Verify every signature with
-`verify_signature`. On any failure, state remains unchanged.
+Check version, structure, size, input uniqueness, UTXO presence and maturity,
+keys and amounts. Build each message from the common commitment, input index
+and trusted UTXO. Verify all signatures before changing state.
+A failed transfer leaves the UTXO set intact.
 
 ## Acceptance tests
 
@@ -56,3 +71,13 @@ Before implementing the network format, agree on exact transaction and block
 limits, item-count limits, txid and signature commitment, coinbase encoding,
 and extension of spending-condition types. This draft must not be used for
 real funds until then.
+
+## Field order for the prototype
+
+Each row lists fields in byte order. Widths are in bytes.
+
+```text
+body = version[4] inputs[4] (txid[32] index[4])* outputs[4] (amount[8] type[1] key[32])*
+commitment = SHA256("LOLCOIN/TX-BODY/V1" || network_id || canonical_body)
+message = "LOLCOIN/TX-SIGN/V1" network[32] commitment[32] input_index[4] amount[8] type[1] key[32]
+```

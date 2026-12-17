@@ -11,7 +11,7 @@ Basis: SPECIFICATION.md. Real funds are not supported.
 - Transaction: version, list of inputs, and list of outputs.
 - UTXO: an unspent output, its creation height, and a coinbase flag.
 
-One LOL equals 100,000,000 minimum units. Amounts use integer arithmetic; intermediate totals are proposed to use checked u128 arithmetic. Overflow is rejected. Total issuance has no fixed upper limit.
+One LOL equals 100,000,000 minimum units. Amounts use integer arithmetic; intermediate totals use checked u128 arithmetic. Overflow is rejected. Total issuance has no fixed upper limit. The prototype checks the 1,000,000-byte size estimate before allocating the input HashSet. Block size enforcement remains a separate task.
 
 ## Regular transaction validation
 
@@ -25,6 +25,8 @@ One LOL equals 100,000,000 minimum units. Amounts use integer arithmetic; interm
 ## Block validation
 
 Exactly one coinbase transaction is required, with a reward no greater than 50 LOL plus fees. Coinbase outputs may be spent when the height difference is at least 100. Transactions must be bound to the header by a cryptographic commitment. If any item fails, state remains unchanged.
+
+The prototype applies decoded regular transfers in order to a working UTXO copy using `apply_transfer_batch`. Success returns total fees. Any error preserves the original state. Wire encoding, coinbase, issuance, block size and Merkle commitments require separate validation.
 
 ## Acceptance criteria
 

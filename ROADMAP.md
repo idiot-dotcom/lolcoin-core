@@ -1,0 +1,30 @@
+# LOLCOIN · План разработки / Roadmap
+
+[Спецификация / Specification](docs/SPECIFICATION.md) · [PR #11](https://github.com/idiot-dotcom/lolcoin-core/pull/11) · [CI](https://github.com/idiot-dotcom/lolcoin-core/actions)
+
+## Текущие задачи / Current work
+
+- [x] Цепочка заголовков Devnet, SHA-256 PoW, ASERT, MTP / Devnet header chain and validation
+- [x] В ветке PR #11 подключены шесть fuzz-целей и аудит двух Cargo.lock / Six fuzz targets and two lockfile audits in PR #11
+- [x] В PR #11 проверяются подписи Ed25519, комиссии и откат пакета UTXO / Isolated signature, fee and batch rollback checks in PR #11
+- [ ] [TASK-001](https://github.com/idiot-dotcom/lolcoin-core/issues/17) — согласовать подписи / review signing rules
+- [ ] [TASK-002](https://github.com/idiot-dotcom/lolcoin-core/issues/20) — согласовать формат, txid, Merkle, Genesis и выпуск / approve encoding, txid, Merkle, genesis and issuance
+- [ ] Декодер, векторы, проверка блока и эмиссии / Decoder, vectors, block and issuance validation
+- [ ] Интеграция, регрессия и ретест открытых дефектов / Integration, regression and defect retests
+
+## Этапы / Stages
+
+| № | Русский | English |
+|---|---|---|
+| 1 | Ядро и проверка безопасности заголовков | Header consensus and security checks |
+| 2 | Транзакции, UTXO, coinbase, комиссии, mempool, multisig и блокировки | Transactions, UTXO, coinbase, fees, mempool, multisig and locks |
+| 3 | RocksDB, восстановление, накопленная работа, форки, реорганизация и режимы узлов | Persistence, recovery, cumulative work, forks, reorgs and node modes |
+| 4 | libp2p, синхронизация, защита сети и тесты нескольких узлов | Peer discovery, sync, network protection and multi-node tests |
+| 5 | HD-кошелёк, Bech32m, переводы, резервные копии, CLI, ПК, браузер и телефон | HD wallet, addresses, transfers, backups, CLI, desktop, web and mobile |
+| 6 | Соло-майнинг, пулы и награды | Solo mining, pools and rewards |
+| 7 | Обозреватель, API, мониторинг, документация, LIP и обсуждения | Explorer, API, monitoring, documentation, proposals and discussions |
+| 8 | Devnet, Testnet, нагрузка, независимый аудит, проверка экономики и Mainnet | Devnet, testnet, load testing, independent audit, economic review and mainnet |
+
+Открытые критические дефекты блокируют переход к следующему этапу. Выпуск монет ещё не подключён.
+
+Open critical defects block progression. Coin issuance is pending.

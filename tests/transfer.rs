@@ -416,3 +416,56 @@ fn transfer_batch_rejects_cross_transaction_double_spend_atomically() {
     );
     assert_eq!(coins, before);
 }
+
+#[test]
+fn documented_v1_layout_matches_both_signing_apis() {
+    use sha2::{Digest, Sha256};
+
+    let ru = include_str!("../docs/SIGNATURES.md");
+    let en = include_str!("../docs/SIGNATURES.en.md");
+    let (_, block) = ru.split_once("```text\n").unwrap();
+    let schema = block.split_once("```").unwrap().0;
+    assert!(en.contains(schema));
+    let formula = "commitment = SHA256(\"LOLCOIN/TX-BODY/V1\" || network_id || canonical_body)";
+    assert!(schema.contains(formula));
+    for doc in [ru, en] {
+        let widths: Vec<_> = doc
+            .lines()
+            .filter_map(|line| line.strip_prefix("| ")?.strip_suffix(" |"))
+            .filter_map(|row| row.rsplit_once(" | "))
+            .map(|(_, width)| width)
+            .filter(|width| width.starts_with(|c: char| c.is_ascii_digit()))
+            .collect();
+        let body = ["4", "4", "32 + 4", "4", "8 + 1 + 32"];
+        let message = ["18", "32", "32", "4", "8", "1 + 32"];
+        assert_eq!(widths, [body.as_slice(), message.as_slice()].concat());
+    }
+
+    let (tx, coins) = setup();
+    let (core, keys) = authorization_view(&tx);
+    let mut hash = Sha256::new();
+    hash.update(b"LOLCOIN/TX-BODY/V1");
+    hash.update(NET);
+    hash.update(canonical_body(&core, &keys).unwrap());
+    let commitment: [u8; 32] = hash.finalize().into();
+    assert_eq!(tx.txid(NET).unwrap(), commitment);
+
+    for index in [0u32, 1] {
+        let coin = coins[&tx.inputs[index as usize]];
+        let previous = SigningOutput {
+            amount: coin.output.amount,
+            public_key: coin.output.owner,
+        };
+        let mut expected = b"LOLCOIN/TX-SIGN/V1".to_vec();
+        expected.extend_from_slice(&NET);
+        expected.extend_from_slice(&commitment);
+        expected.extend_from_slice(&index.to_be_bytes());
+        expected.extend_from_slice(&previous.amount.to_be_bytes());
+        expected.push(1);
+        expected.extend_from_slice(&previous.public_key);
+        assert_eq!(expected.len(), 127);
+        let actual = signing_message(&core, &NET, &keys, index, &previous).unwrap();
+        assert_eq!(actual, expected);
+        assert_eq!(tx.signature_message(NET, index, &coin).unwrap(), expected);
+    }
+}
