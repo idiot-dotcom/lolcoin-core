@@ -16,6 +16,7 @@ All integers are unsigned and big-endian. Preserve input and output order.
 | Field | Bytes |
 |---|---:|
 | Transaction version | 4 |
+| Regular transaction kind (0) | 1 |
 | Input count | 4 |
 | Each input, previous txid and output index | 32 + 4 |
 | Output count | 4 |
@@ -77,7 +78,7 @@ real funds until then.
 Each row lists fields in byte order. Widths are in bytes.
 
 ```text
-body = version[4] inputs[4] (txid[32] index[4])* outputs[4] (amount[8] type[1] key[32])*
+body = version[4] kind[1] inputs[4] (txid[32] index[4])* outputs[4] (amount[8] type[1] key[32])*
 commitment = SHA256("LOLCOIN/TX-BODY/V1" || network_id || canonical_body)
 message = "LOLCOIN/TX-SIGN/V1" network[32] commitment[32] input_index[4] amount[8] type[1] key[32]
 ```

@@ -218,6 +218,7 @@ fn canonical_body_has_stable_big_endian_encoding() {
     let body = tx.encode_body().unwrap();
     let mut expected = Vec::new();
     expected.extend_from_slice(&[0, 0, 0, 1]); // version
+    expected.push(0);
     expected.extend_from_slice(&[0, 0, 0, 1]); // input count
     expected.extend_from_slice(&[1; 32]); // txid
     expected.extend_from_slice(&[0, 0, 0, 2]); // outpoint index
@@ -226,7 +227,7 @@ fn canonical_body_has_stable_big_endian_encoding() {
     expected.push(1); // Ed25519 condition
     expected.extend_from_slice(&[4; 32]);
     assert_eq!(body, expected);
-    assert_eq!(body.len(), 89);
+    assert_eq!(body.len(), 90);
 
     let (core_tx, output_keys) = authorization_view(&tx);
     assert_eq!(canonical_body(&core_tx, &output_keys).unwrap(), body);
@@ -436,7 +437,7 @@ fn documented_v1_layout_matches_both_signing_apis() {
             .map(|(_, width)| width)
             .filter(|width| width.starts_with(|c: char| c.is_ascii_digit()))
             .collect();
-        let body = ["4", "4", "32 + 4", "4", "8 + 1 + 32"];
+        let body = ["4", "1", "4", "32 + 4", "4", "8 + 1 + 32"];
         let message = ["18", "32", "32", "4", "8", "1 + 32"];
         assert_eq!(widths, [body.as_slice(), message.as_slice()].concat());
     }

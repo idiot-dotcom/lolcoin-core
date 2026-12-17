@@ -54,7 +54,7 @@ pub enum TransferError {
     Collision,
 }
 
-fn key(bytes: &[u8; 32]) -> Result<VerifyingKey, TransferError> {
+pub(crate) fn key(bytes: &[u8; 32]) -> Result<VerifyingKey, TransferError> {
     let key = VerifyingKey::from_bytes(bytes).map_err(|_| TransferError::InvalidKey)?;
     if key.is_weak() {
         return Err(TransferError::InvalidKey);
@@ -74,19 +74,20 @@ impl Transfer {
         let output_count =
             u32::try_from(self.outputs.len()).map_err(|_| TransferError::TooLarge)?;
         let _ = (input_count, output_count);
-        // 12 байт заголовка, 100 на вход с подписью, 41 на выход с типом условия.
+        // 13 байт заголовка, 100 на вход с подписью, 41 на выход с типом условия.
         if estimated_wire_size(self.inputs.len(), self.outputs.len()) > MAX_TRANSACTION_SIZE {
             return Err(TransferError::TooLarge);
         }
         Ok(())
     }
 
-    /// Каноническое тело транзакции: version, inputs, outputs (big-endian).
+    /// Каноническое тело транзакции: version, kind, inputs, outputs (big-endian).
     /// Подписи не включаются. Текущая версия поддерживает один тип условия Ed25519.
     pub fn encode_body(&self) -> Result<Vec<u8>, TransferError> {
         self.check_size()?;
-        let mut body = Vec::with_capacity(12 + 36 * self.inputs.len() + 41 * self.outputs.len());
+        let mut body = Vec::with_capacity(13 + 36 * self.inputs.len() + 41 * self.outputs.len());
         body.extend_from_slice(&self.version.to_be_bytes());
+        body.push(0);
         body.extend_from_slice(&(self.inputs.len() as u32).to_be_bytes());
         for input in &self.inputs {
             body.extend_from_slice(&input.txid);

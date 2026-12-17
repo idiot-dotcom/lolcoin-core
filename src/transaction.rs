@@ -6,7 +6,7 @@ use std::collections::HashSet;
 pub const MAX_TRANSACTION_SIZE: u128 = 1_000_000;
 
 pub(crate) fn estimated_wire_size(input_count: usize, output_count: usize) -> u128 {
-    12u128 + 100 * input_count as u128 + 41 * output_count as u128
+    13u128 + 100 * input_count as u128 + 41 * output_count as u128
 }
 
 /// Ссылка на конкретный выход предыдущей транзакции.

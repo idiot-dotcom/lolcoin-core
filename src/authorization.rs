@@ -46,8 +46,9 @@ pub fn canonical_body(
     tx.validate_structure()
         .map_err(AuthorizationError::Structure)?;
 
-    let mut body = Vec::with_capacity(12 + 36 * tx.inputs.len() + 41 * tx.outputs.len());
+    let mut body = Vec::with_capacity(13 + 36 * tx.inputs.len() + 41 * tx.outputs.len());
     body.extend_from_slice(&tx.version.to_be_bytes());
+    body.push(0);
     body.extend_from_slice(&input_count.to_be_bytes());
     for input in &tx.inputs {
         body.extend_from_slice(&input.previous_output.transaction_id);
@@ -149,7 +150,7 @@ mod tests {
     #[test]
     fn canonical_body_matches_big_endian_vector() {
         let expected = [
-            vec![0, 0, 0, 1, 0, 0, 0, 1],
+            vec![0, 0, 0, 1, 0, 0, 0, 0, 1],
             vec![1; 32],
             vec![0, 0, 0, 2, 0, 0, 0, 1],
             vec![0, 0, 0, 0, 0, 0, 0, 5, 1],
@@ -158,7 +159,7 @@ mod tests {
         .concat();
         let body = canonical_body(&sample(), &[[4; 32]]).unwrap();
         assert_eq!(body, expected);
-        assert_eq!(body.len(), 89);
+        assert_eq!(body.len(), 90);
     }
 
     #[test]

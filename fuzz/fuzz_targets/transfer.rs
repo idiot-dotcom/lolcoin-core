@@ -101,7 +101,7 @@ fuzz_target!(|input: (u8, u64, u64, u16)| {
         7 => Some(TransferError::Collision),
         9 => Some(TransferError::InvalidSignature),
         10 if count == 0 => Some(TransferError::Empty),
-        10 if 112u128 + 41 * u128::from(count) > 1_000_000 => Some(TransferError::TooLarge),
+        10 if 113u128 + 41 * u128::from(count) > 1_000_000 => Some(TransferError::TooLarge),
         10 if count > 1 => Some(TransferError::Overspend),
         _ => None,
     };

@@ -28,11 +28,15 @@ ASERT uses 60-second spacing and a 3,600-second half-life. Reference tests cover
 
 The transfer fuzz target exercises signatures, amounts, keys, duplicate and missing inputs, coinbase maturity, arithmetic overflow and atomic failure behavior. The transfer_batch target exercises ordered transitions, dependent spends, cross-transaction double spends, and atomic batch failure.
 
-The transfer module is independent of headers. Pass a trusted UTXO snapshot, genesis hash and candidate height. The canonical v1 body encodes the version, inputs and outputs in big-endian order. The provisional transaction ID is SHA-256 over a domain tag, network genesis and that body. Each input signs a separate compact Ed25519 message containing the shared body commitment, input index, and referenced UTXO amount/key. See [the signature proposal](docs/SIGNATURES.en.md) and [transaction/UTXO draft](docs/TRANSACTIONS.en.md); it remains a draft, not a consensus rule.
+The transfer module is independent of headers. Pass a trusted UTXO snapshot, genesis hash and candidate height. The canonical v1 body encodes the version, transaction kind, inputs and outputs in big-endian order. The provisional transaction ID is SHA-256 over a domain tag, network genesis and that body. Each input signs a separate compact Ed25519 message containing the shared body commitment, input index, and referenced UTXO amount/key. See [the signature proposal](docs/SIGNATURES.en.md) and [transaction/UTXO draft](docs/TRANSACTIONS.en.md); it remains a draft, not a consensus rule.
 
-Validation precedes mutation. The fee is the input sum minus the output sum. Coinbase outputs require a height difference of at least 100. The module cannot mint coins. The size check only bounds work for already decoded transfers. There is no block-level size enforcement, canonical network decoder, issuance check, Merkle commitment, reorg handling or durable replay protection. The encoding and signing rules are proposals pending review.
+Validation precedes mutation. The fee is the input sum minus the output sum. Coinbase outputs require a height difference of at least 100. The module cannot mint coins. The size check only bounds work for already decoded transfers. See the separate block body checks below.
 
 
 ## Atomic transfer batches
 
 The experimental apply_transfer_batch function applies already decoded regular transfers in order to a working UTXO copy. A later transfer may spend an earlier transfer's output. If any transfer fails, the original state is unchanged; on success, the function returns total fees. This is not full block validation: it does not validate network encoding, coinbase, issuance, block limits, or a Merkle commitment.
+
+## Devnet wire v1
+
+[Wire API](src/wire.rs) and [tests](tests/wire.rs). The regular body now includes kind 0 after version. Regenerate prototype txids and signatures. Transaction::decode checks encoding only. apply_body validates a non-genesis body against a supplied root, including one leading height-bound coinbase, subsidy plus fees, signatures, maturity and atomic UTXO updates. The 1,000,000-byte budget reserves 84 bytes for the proposed header. Chain still validates 52-byte headers separately. Genesis, premine and header activation remain pending.

@@ -5,11 +5,12 @@
 ## Текущие задачи / Current work
 
 - [x] Цепочка заголовков Devnet, SHA-256 PoW, ASERT, MTP / Devnet header chain and validation
-- [x] В ветке PR #11 подключены шесть fuzz-целей и аудит двух Cargo.lock / Six fuzz targets and two lockfile audits in PR #11
+- [x] В ветке PR #11 подключены семь fuzz-целей и аудит двух Cargo.lock / Seven fuzz targets and two lockfile audits in PR #11
 - [x] В PR #11 проверяются подписи Ed25519, комиссии и откат пакета UTXO / Isolated signature, fee and batch rollback checks in PR #11
 - [ ] [TASK-001](https://github.com/idiot-dotcom/lolcoin-core/issues/17) — согласовать подписи / review signing rules
 - [ ] [TASK-002](https://github.com/idiot-dotcom/lolcoin-core/issues/20) — согласовать формат, txid, Merkle, Genesis и выпуск / approve encoding, txid, Merkle, genesis and issuance
-- [ ] Декодер, векторы, проверка блока и эмиссии / Decoder, vectors, block and issuance validation
+- [x] Прототип проверки тела блока, декодер и Merkle / Block body checks, decoder and Merkle prototype
+- [ ] Genesis, привязка корня к заголовку, независимые векторы / Genesis, header integration and independent vectors
 - [ ] Интеграция, регрессия и ретест открытых дефектов / Integration, regression and defect retests
 
 ## Этапы / Stages

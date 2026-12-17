@@ -12,6 +12,7 @@ pub mod signature;
 pub mod transaction;
 pub mod transfer;
 pub mod utxo;
+pub mod wire;
 
 /// Количество минимальных единиц в одном LOL.
 pub const ATOMIC_UNITS_PER_LOL: u64 = 100_000_000;

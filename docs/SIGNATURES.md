@@ -16,6 +16,7 @@
 | Поле | Размер |
 |---|---:|
 | Версия транзакции | 4 |
+| Тип обычной транзакции (0) | 1 |
 | Количество входов | 4 |
 | Каждый вход: txid, индекс выхода | 32 + 4 |
 | Количество выходов | 4 |
@@ -81,7 +82,7 @@
 Поля перечислены в порядке записи. Размеры указаны в байтах.
 
 ```text
-body = version[4] inputs[4] (txid[32] index[4])* outputs[4] (amount[8] type[1] key[32])*
+body = version[4] kind[1] inputs[4] (txid[32] index[4])* outputs[4] (amount[8] type[1] key[32])*
 commitment = SHA256("LOLCOIN/TX-BODY/V1" || network_id || canonical_body)
 message = "LOLCOIN/TX-SIGN/V1" network[32] commitment[32] input_index[4] amount[8] type[1] key[32]
 ```
