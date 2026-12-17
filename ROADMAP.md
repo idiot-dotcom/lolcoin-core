@@ -16,9 +16,15 @@
 - [x] Зависимые переводы и fuzz-тестирование очереди / Mempool dependencies and fuzz testing
 - [x] Явная очистка очереди с сохранением зависимостей / Dependency-aware trimming
 - [x] Автоматическое вытеснение с защитой предков / Automatic eviction with ancestor protection
-- [ ] Multisig и блокировки / Multisig and locks
+- [x] [TASK-004](https://github.com/idiot-dotcom/lolcoin-core/issues/25) — изолированная проверка мультиподписи и блокировок / Standalone multisig and lock checks
+- [ ] Согласовать формат и подключение условий к UTXO, Chain и mempool / Review encoding and integrate with UTXO, Chain and mempool
 - [ ] Долговременное хранение и сетевой запуск / Persistent storage and network deployment
 - [ ] Интеграция, регрессия и ретест открытых дефектов / Integration, regression and defect retests
+
+[src/policy.rs](src/policy.rs) принимает ровно M подписей по возрастающим индексам из N отсортированных уникальных ключей. Высота и MTP предыдущей цепочки проверяются включительно, зрелость награды дополнительно. Это эксперимент. Вызывающий код передаёт сообщение и контекст. Формат v1 не изменён.
+
+The standalone experiment requires exactly M signatures in increasing index order over N sorted distinct keys. Spend height and previous-chain MTP are inclusive minima. Coinbase maturity applies independently. The caller supplies the message and context. No v1 encoding or activation changes.
+
 
 ## Этапы / Stages
 

@@ -10,6 +10,7 @@ pub mod difficulty;
 pub mod genesis;
 pub mod mempool;
 pub mod mining;
+pub mod policy;
 pub mod signature;
 pub mod transaction;
 pub mod transfer;
