@@ -166,8 +166,5 @@ mod tests {
         };
         let entries = HashMap::from([(first, entry()), (second, entry())]);
 
-        assert_eq!(
-            check_balance(&tx, &entries, 0),
-            Ok(u128::from(u64::MAX))
-        );
+        assert_eq!(check_balance(&tx, &entries, 0), Ok(u128::from(u64::MAX)));
     }
