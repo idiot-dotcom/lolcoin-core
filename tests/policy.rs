@@ -78,7 +78,10 @@ fn rejects_repeated_reversed_and_unknown_signer_indices() {
     let rule = policy(&public, 2);
     for indices in [[1, 1], [2, 0]] {
         let proofs = indices.map(|i| proof(&keys, i));
-        assert_eq!(rule.verify(SPEND, MESSAGE, &proofs), Err(Error::SignerOrder));
+        assert_eq!(
+            rule.verify(SPEND, MESSAGE, &proofs),
+            Err(Error::SignerOrder)
+        );
     }
     let mut proofs = [proof(&keys, 0), proof(&keys, 1)];
     proofs[1].index = usize::MAX;
