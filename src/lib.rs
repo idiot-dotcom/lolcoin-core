@@ -8,6 +8,7 @@ pub mod consensus;
 pub mod devnet;
 pub mod difficulty;
 pub mod genesis;
+pub mod mempool;
 pub mod mining;
 pub mod signature;
 pub mod transaction;

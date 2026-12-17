@@ -140,15 +140,14 @@ impl Transfer {
         )
     }
 
-    /// Сначала проверяем весь перевод. При ошибке ни одна монета не списана.
-    /// Разница входов и выходов возвращается как комиссия в минимальных единицах.
-    pub fn apply(
+    /// Общая проверка для очереди и блока без изменения UTXO.
+    pub(crate) fn validate(
         &self,
         network_id: [u8; 32],
         height: u64,
         signatures: &[[u8; 64]],
-        coins: &mut Utxos,
-    ) -> Result<u128, TransferError> {
+        coins: &Utxos,
+    ) -> Result<([u8; 32], u128), TransferError> {
         use TransferError::*;
 
         let txid = self.txid(network_id)?;
@@ -196,11 +195,24 @@ impl Transfer {
                 .verify_strict(&message, &signature)
                 .map_err(|_| InvalidSignature)?;
         }
+        Ok((txid, fee))
+    }
+
+    /// Сначала проверяем весь перевод. При ошибке ни одна монета не списана.
+    /// Разница входов и выходов возвращается как комиссия в минимальных единицах.
+    pub fn apply(
+        &self,
+        network_id: [u8; 32],
+        height: u64,
+        signatures: &[[u8; 64]],
+        coins: &mut Utxos,
+    ) -> Result<u128, TransferError> {
+        let (txid, fee) = self.validate(network_id, height, signatures, coins)?;
         for input in &self.inputs {
             coins.remove(input);
         }
         for (i, &output) in self.outputs.iter().enumerate() {
-            let index = u32::try_from(i).map_err(|_| TooLarge)?;
+            let index = u32::try_from(i).map_err(|_| TransferError::TooLarge)?;
             let point = OutPoint { txid, index };
             let coin = Coin {
                 output,

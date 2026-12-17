@@ -48,3 +48,9 @@ Run the regular suite for split coinbase outputs, overpayment, rollback and uncl
 ```sh
 cargo +1.100.1 test --locked --release --test devnet_issuance -- --ignored --nocapture --test-threads=1
 ```
+
+## Devnet v1 queue
+
+The local Mempool accepts signed regular transfers with confirmed inputs at the next height. The caller limits serialized bytes excluding index overhead. The first accepted spend reserves its inputs. The queue rejects conflicts, duplicates and entries that do not fit. It does not replace or evict entries.
+
+Call refresh after a tip change. Until then admit and select return StaleTip. Pass select the remaining bytes after subtracting the 84-byte header, 4-byte count and full coinbase. Selection orders transactions by descending fee per byte, then ascending txid. These are local policies only. See [tests](tests/mempool.rs).
