@@ -56,7 +56,9 @@ fn invalid_entries_never_reserve_inputs() {
     let before = chain.utxos().clone();
     let tx = spend(&chain, 0, &[490]);
     let mut pool = Mempool::new(&chain, 500);
-    let cb = Transaction::Coinbase(101, vec![output(1)]).encode().unwrap();
+    let cb = Transaction::Coinbase(101, vec![output(1)])
+        .encode()
+        .unwrap();
     assert_eq!(pool.admit(&chain, &cb), Err(Error::Coinbase));
     let mut bad = tx.clone();
     bad[90] ^= 1;
