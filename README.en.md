@@ -2,7 +2,7 @@
 
 [Русский](README.md)
 
-This Rust prototype validates a single in-memory chain of SHA-256 proof-of-work headers. Transaction, UTXO and authorization modules cover separate model pieces; transfer is an isolated application prototype. There is no full block transaction validator, persistent database, P2P network, fork choice or wallet. Do not use it for funds.
+Devnet v1 validates blocks with transfers and rewards in memory. The legacy prototype validates headers only. Storage, P2P, fork choice and wallet support are pending. Test LOL do not migrate to mainnet.
 
 ## Run checks
 
@@ -39,4 +39,4 @@ The experimental apply_transfer_batch function applies already decoded regular t
 
 ## Devnet wire v1
 
-[Wire API](src/wire.rs) and [tests](tests/wire.rs). The regular body now includes kind 0 after version. Regenerate prototype txids and signatures. Transaction::decode checks encoding only. apply_body validates a non-genesis body against a supplied root, including one leading height-bound coinbase, subsidy plus fees, signatures, maturity and atomic UTXO updates. The 1,000,000-byte budget reserves 84 bytes for the proposed header. Chain still validates 52-byte headers separately. Genesis, premine and header activation remain pending.
+[Wire API](src/wire.rs) and [tests](tests/wire.rs). The regular body now includes kind 0 after version. Regenerate prototype txids and signatures. Transaction::decode checks encoding only. apply_body validates a non-genesis body against a supplied root, including one leading height-bound coinbase, subsidy plus fees, signatures, maturity and atomic UTXO updates. The 1,000,000-byte budget reserves 84 bytes for the proposed header. Devnet v1 uses `devnet::Chain` with 84-byte headers and an empty genesis at synthetic time zero. The first reward is at height 1 and becomes spendable at 101. There is no premine. The legacy `chain::Chain` uses incompatible 52-byte headers. Both chains live in memory. Run `cargo test --locked --test devnet_v1` for a local mining and spending example.

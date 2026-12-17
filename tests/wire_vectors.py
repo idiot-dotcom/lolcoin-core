@@ -27,6 +27,16 @@ expected = dict(body=body, txid=txid, message=message, regular=regular, coinbase
 for n, tree in enumerate((b"", a, pair, triple)):
     expected[f"root{n}"] = digest(b"LOLCOIN/BLOCK-TX-ROOT/V1", pack(">I", n), tree)
 
+# Синтетическое время 0, нулевой родитель, первый допустимый nonce.
+for nonce in range(100_000):
+    header = pack(">I32s32sQQ", 1, bytes(32), expected["root0"], 0, nonce)
+    if digest(header)[0] == 0:
+        expected["genesis"] = header
+        expected["network"] = digest(header)
+        break
+else:
+    raise SystemExit("Genesis nonce not found")
+
 actual = {}
 for line in sys.stdin:
     if line.startswith("VECTOR "):

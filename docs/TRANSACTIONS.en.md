@@ -1,6 +1,6 @@
 # Transactions and UTXO — draft specification
 
-The isolated Devnet prototype now includes the transaction kind in the body. Regenerate earlier txids and signatures. The codec, Merkle tree and non-genesis body checks are implemented in [wire.rs](../src/wire.rs). Chain still uses the original 52-byte header. Genesis, premine and activation remain pending. [Python vectors](../tests/wire_vectors.py) independently check the encoding and hashes.
+The isolated Devnet prototype now includes the transaction kind in the body. Regenerate earlier txids and signatures. The codec, Merkle tree and non-genesis body checks are implemented in [wire.rs](../src/wire.rs). Devnet v1 uses `devnet::Chain` with 84-byte headers and an empty genesis at synthetic time zero. The first reward is at height 1 and becomes spendable at 101. There is no premine. The legacy `chain::Chain` uses incompatible 52-byte headers. Both chains live in memory. Run `cargo test --locked --test devnet_v1` for a local mining and spending example. [Python vectors](../tests/wire_vectors.py) independently check the encoding and hashes.
 
 Status: Devnet proposal; not an approved consensus format.
 Basis: SPECIFICATION.md. Real funds are not supported.

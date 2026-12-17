@@ -5,6 +5,7 @@ pub mod authorization;
 pub mod block;
 pub mod chain;
 pub mod consensus;
+pub mod devnet;
 pub mod difficulty;
 pub mod genesis;
 pub mod mining;

@@ -172,7 +172,7 @@ pub fn merkle_root(network: Hash, transactions: &[&[u8]]) -> Result<Hash, Error>
 }
 
 /// Проверяет тело относительно переданного корня. Высота и сеть приходят от узла.
-/// Заголовок с корнем ещё не подключён к Chain. Genesis здесь запрещён.
+/// Заголовок проверяет devnet::Chain. Genesis здесь запрещён.
 pub fn apply_body(
     network: Hash,
     height: u64,

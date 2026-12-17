@@ -10,7 +10,8 @@
 - [ ] [TASK-001](https://github.com/idiot-dotcom/lolcoin-core/issues/17) — согласовать подписи / review signing rules
 - [ ] [TASK-002](https://github.com/idiot-dotcom/lolcoin-core/issues/20) — согласовать формат, txid, Merkle, Genesis и выпуск / approve encoding, txid, Merkle, genesis and issuance
 - [x] Прототип проверки тела блока, декодер и Merkle / Block body checks, decoder and Merkle prototype
-- [ ] Genesis, привязка корня к заголовку, независимые векторы / Genesis, header integration and independent vectors
+- [x] Локальная Devnet v1 без премайна, корень в заголовке / Local Devnet v1 with empty genesis and committed transactions
+- [ ] Долговременное хранение и сетевой запуск / Persistent storage and network deployment
 - [ ] Интеграция, регрессия и ретест открытых дефектов / Integration, regression and defect retests
 
 ## Этапы / Stages
@@ -26,6 +27,6 @@
 | 7 | Обозреватель, API, мониторинг, документация, LIP и обсуждения | Explorer, API, monitoring, documentation, proposals and discussions |
 | 8 | Devnet, Testnet, нагрузка, независимый аудит, проверка экономики и Mainnet | Devnet, testnet, load testing, independent audit, economic review and mainnet |
 
-Открытые критические дефекты блокируют переход к следующему этапу. Выпуск монет ещё не подключён.
+Открытые критические дефекты блокируют переход к следующему этапу. Награды Devnet существуют только в локальной памяти.
 
-Open critical defects block progression. Coin issuance is pending.
+Open critical defects block progression. Devnet rewards exist only in memory.

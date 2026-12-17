@@ -155,6 +155,9 @@ fn wire_vectors() {
         println!("VECTOR {name} {bytes:02x?}");
     }
 
+    let chain = lolcoin_core::devnet::Chain::new().unwrap();
+    emit("genesis", &chain.tip().encode());
+    emit("network", &chain.network_id());
     let out = Output {
         owner: [4; 32],
         amount: 5,
