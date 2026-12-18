@@ -403,6 +403,7 @@ fn pool_refresh_keeps_child_after_parent_confirmation() {
     pool.admit(&child).unwrap();
     let mut next = snapshot(&after);
     next.height = 102;
+    assert_eq!(next.validate(&[&parent]), Err(Error::Missing));
     let removed = pool.refresh(next).unwrap();
     assert_eq!(removed, vec![(id, PoolError::Invalid(Error::Missing))]);
     assert_eq!(pool.select(4096), vec![child.as_slice()]);
@@ -434,4 +435,23 @@ fn pool_refresh_rechecks_mtp_and_rejects_network_changes() {
     assert!(pool.select(4096).is_empty());
     pool.refresh(snapshot(&set)).unwrap();
     pool.admit(&parent).unwrap();
+}
+
+#[test]
+fn pool_and_snapshot_reject_collisions_when_inputs_are_present() {
+    let mut set = coins(&[50, 99]);
+    let tx = signed(&set, &[0], &[49]);
+    let bytes = tx.encode().unwrap();
+    let txid = tx.txid(NET).unwrap();
+    let conflict = OutPoint { txid, index: 0 };
+    let existing = set.remove(&point(1)).unwrap();
+    set.insert(conflict, existing);
+    let view = snapshot(&set);
+    assert_eq!(view.validate(&[&bytes]), Err(Error::Collision));
+    let mut pool = Mempool::new(view, 4096);
+    let collision = PoolError::Invalid(Error::Collision);
+    assert_eq!(pool.admit(&bytes), Err(collision));
+    assert_eq!(pool.used_bytes(), 0);
+    let valid = signed(&set, &[0], &[48]).encode().unwrap();
+    pool.admit(&valid).unwrap();
 }

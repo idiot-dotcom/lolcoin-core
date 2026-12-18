@@ -60,6 +60,12 @@ impl<'a> Mempool<'a> {
                 parents.insert(input.point.txid);
             }
         }
+        let mut spent = BTreeSet::new();
+        let fee = self
+            .view
+            .check(&tx, &mut spent, |p| self.pending(p))
+            .map_err(Error::Invalid)?;
+        // Повторяем порядок Snapshot::validate при повторном приёме родителя.
         for i in 0..tx.outputs.len() {
             let point = OutPoint {
                 txid: id,
@@ -70,11 +76,6 @@ impl<'a> Mempool<'a> {
             }
         }
 
-        let mut spent = BTreeSet::new();
-        let fee = self
-            .view
-            .check(&tx, &mut spent, |p| self.pending(p))
-            .map_err(Error::Invalid)?;
         let outputs = tx
             .outputs
             .into_iter()
