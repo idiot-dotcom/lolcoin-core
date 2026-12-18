@@ -19,3 +19,19 @@ N and M are positive. Each input has 1–16 proofs with strictly increasing key 
 cargo test --locked --test wire_v2
 cargo +nightly-2026-12-16 fuzz run wire_v2 -- -max_total_time=30 -max_len=4608
 ```
+
+## Проверка по снимку / Snapshot validation
+
+[Snapshot::validate](../src/utxo_v2.rs) принимает непустой пакет независимых переводов. Вызывающий код предоставляет проверенные UTXO v2, идентификатор сети, высоту проверяемого блока и MTP его родителя. Сумма размеров переводов ограничена 1 000 000 байт до декодирования. Это предварительная проверка, для блока нужен отдельный учёт заголовка и остальных данных.
+
+Валидатор отклоняет отсутствующие и повторные входы, нулевые суммы, превышение расходов, нарушения зрелости и блокировок, неверные подписи. Каждый перевод должен покрывать свои расходы. Разница сумм входов и выходов вычисляется в u128. Общая комиссия возвращается только после проверки всего пакета.
+
+Снимок неизменяемый. Повторные траты отслеживаются в пределах одного вызова. Вызов не создаёт выходы, не применяет блок и не поддерживает расходование нового выхода из этого же пакета. Прототип не подключён к Devnet v1.
+
+The caller supplies trusted v2 UTXOs, network ID, candidate height and parent MTP. The non-empty batch is limited to 1,000,000 serialized bytes before decoding. Block-level overhead requires separate accounting. Each independent transfer must balance on its own. Missing or repeated inputs, zero amounts, overspending, premature spends and invalid signatures are rejected. The total u128 fee is returned only after the entire batch succeeds.
+
+The snapshot is immutable. Duplicate detection is scoped to a single call. No outputs are created, no block is applied and no same-batch child transactions are supported. Devnet v1 is unchanged.
+
+```sh
+cargo test --locked --test utxo_v2
+```

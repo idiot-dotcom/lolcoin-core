@@ -23,6 +23,7 @@
 - [x] Сверка подписей DRAFT1 с Python и OpenSSL, fuzz-тест подмены полей / DRAFT1 Python and OpenSSL vectors and field mutation fuzzing
 - [x] [Проверка контекста блокировок по истории Devnet / Devnet history lock previews](tests/policy_history.rs) — Chain, Mempool, MTP
 - [x] [Экспериментальный кодек переводов v2 / Experimental v2 transfer codec](docs/WIRE_V2.md) и fuzz-тест / and fuzz test
+- [x] [Проверка независимых переводов v2 по снимку UTXO / Validate independent v2 transfers against a UTXO snapshot](src/utxo_v2.rs)
 - [ ] Согласовать формат и подключение условий к UTXO, Chain и mempool / Review encoding and integrate with UTXO, Chain and mempool
 - [ ] Долговременное хранение и сетевой запуск / Persistent storage and network deployment
 - [ ] Интеграция, регрессия и ретест открытых дефектов / Integration, regression and defect retests

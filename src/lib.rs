@@ -17,6 +17,7 @@ pub mod signature;
 pub mod transaction;
 pub mod transfer;
 pub mod utxo;
+pub mod utxo_v2;
 pub mod wire;
 pub mod wire_v2;
 
