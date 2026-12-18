@@ -1,0 +1,16 @@
+name: Devnet soak
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  soak:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 145
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - run: cargo +1.100.1 test --locked --release --test soak --no-run
+      - run: /usr/bin/time -v cargo +1.100.1 test --locked --release --test soak -- --ignored --nocapture

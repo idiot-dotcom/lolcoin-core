@@ -7,7 +7,7 @@ use crate::genesis::{devnet_anchor, genesis_header};
 
 /// Максимальное отклонение от времени принимающей ноды.
 pub const MAX_FUTURE_SECONDS: u64 = 7200;
-const MEDIAN_WINDOW: usize = 11;
+pub(crate) const MEDIAN_WINDOW: usize = 11;
 
 /// Проверяет время относительно последних заголовков.
 fn validate_time(header: &BlockHeader, history: &[BlockHeader]) -> Result<(), ConsensusError> {

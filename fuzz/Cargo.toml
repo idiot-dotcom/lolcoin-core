@@ -8,8 +8,16 @@ publish = false
 cargo-fuzz = true
 
 [dependencies]
+ed25519-dalek = { version = "3", default-features = false, features = ["fast", "zeroize"] }
 libfuzzer-sys = "0.4"
 lolcoin-core = { path = ".." }
+
+[[bin]]
+name = "transfer"
+path = "fuzz_targets/transfer.rs"
+test = false
+doc = false
+bench = false
 
 [[bin]]
 name = "difficulty"
@@ -26,8 +34,86 @@ doc = false
 bench = false
 
 [[bin]]
+name = "history"
+path = "fuzz_targets/history.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "header_admission"
 path = "fuzz_targets/header_admission.rs"
+test = false
+doc = false
+bench = false
+
+
+[[bin]]
+name = "transfer_batch"
+path = "fuzz_targets/transfer_batch.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wire"
+path = "fuzz_targets/wire.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mempool"
+path = "fuzz_targets/mempool.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "policy"
+path = "fuzz_targets/policy.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "policy_codec"
+path = "fuzz_targets/policy_codec.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "policy_signing"
+path = "fuzz_targets/policy_signing.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wire_v2"
+path = "fuzz_targets/wire_v2.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "utxo_v2"
+path = "fuzz_targets/utxo_v2.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "block_v2"
+path = "fuzz_targets/block_v2.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "replay_v2"
+path = "fuzz_targets/replay_v2.rs"
 test = false
 doc = false
 bench = false

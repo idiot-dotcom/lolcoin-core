@@ -1,0 +1,63 @@
+# LOLCOIN · План разработки / Roadmap
+
+[Спецификация / Specification](docs/SPECIFICATION.md) · [PR #11](https://github.com/idiot-dotcom/lolcoin-core/pull/11) · [CI](https://github.com/idiot-dotcom/lolcoin-core/actions)
+
+## Текущие задачи / Current work
+
+- [x] Цепочка заголовков Devnet, SHA-256 PoW, ASERT, MTP / Devnet header chain and validation
+- [x] В ветке PR #11 подключены пятнадцать fuzz-целей и аудит двух Cargo.lock / Fifteen fuzz targets and two lockfile audits in PR #11
+- [x] В PR #11 проверяются подписи Ed25519, комиссии и откат пакета UTXO / Isolated signature, fee and batch rollback checks in PR #11
+- [ ] [TASK-001](https://github.com/idiot-dotcom/lolcoin-core/issues/17) — согласовать подписи / review signing rules
+- [ ] [TASK-002](https://github.com/idiot-dotcom/lolcoin-core/issues/20) — согласовать формат, txid, Merkle, Genesis и выпуск / approve encoding, txid, Merkle, genesis and issuance
+- [x] Прототип проверки тела блока, декодер и Merkle / Block body checks, decoder and Merkle prototype
+- [x] Локальная Devnet v1 без премайна, корень в заголовке / Local Devnet v1 with empty genesis and committed transactions
+- [x] В PR #11 добавлены проверки эмиссии, комиссий и блока предельного размера / Issuance, fees and full block tests in PR #11
+- [x] Локальный mempool для подтверждённых входов / Local mempool for confirmed inputs
+- [x] Зависимые переводы и fuzz-тестирование очереди / Mempool dependencies and fuzz testing
+- [x] Явная очистка очереди с сохранением зависимостей / Dependency-aware trimming
+- [x] Автоматическое вытеснение с защитой предков / Automatic eviction with ancestor protection
+- [x] [TASK-004](https://github.com/idiot-dotcom/lolcoin-core/issues/25) — изолированная проверка мультиподписи и блокировок / Standalone multisig and lock checks
+- [x] Linux CI с OpenSSL 3 проверяет все 8 комбинаций подписантов для каждого порога из трёх. Fuzz-цель policy сверяет блокировки и подписи с отдельной моделью. / Linux CI requires OpenSSL 3 for all signer subsets at each threshold. The policy fuzz target checks locks and proofs against a separate model.
+- [x] [Черновой кодек условий / Draft condition codec](docs/POLICY_CODEC.md) и fuzz-тест / and fuzz test
+- [x] Прототип подписи условий всех входов и выходов / Draft signing of all input and output conditions
+- [x] Сверка подписей DRAFT1 с Python и OpenSSL, fuzz-тест подмены полей / DRAFT1 Python and OpenSSL vectors and field mutation fuzzing
+- [x] [Проверка контекста блокировок по истории Devnet / Devnet history lock previews](tests/policy_history.rs) — Chain, Mempool, MTP
+- [x] [Экспериментальный кодек переводов v2 / Experimental v2 transfer codec](docs/WIRE_V2.md) и fuzz-тест / and fuzz test
+- [x] [Проверка независимых переводов v2 по снимку UTXO / Validate independent v2 transfers against a UTXO snapshot](src/utxo_v2.rs)
+- [x] Fuzz-тест UTXO v2 с проверкой комиссий и повторной траты / v2 snapshot fuzzing for fees and double spending
+- [x] Экспериментальные txid v2 и атомарное применение зависимых переводов / Draft v2 txids and atomic application of ordered transfers
+- [x] [Экспериментальный mempool v2 по снимку / Experimental snapshot-based v2 mempool](src/mempool/v2.rs)
+- [x] [Нагрузочный тест подписанных блоков v2](tests/utxo_v2.rs) и [фаззинг полного блока](fuzz/fuzz_targets/block_v2.rs) подключены к CI / Signed v2 load and block fuzz tests wired into CI
+- [x] [Тесты блоков v2](tests/utxo_v2.rs) для 999 999, 1 000 000 и 1 000 001 байта, зависимых переводов и отката / v2 block size boundaries, dependent spends and rollback tests
+- [x] Windows CI — cargo test --locked --all-targets, проверка LF и CRLF / Native Windows tests and mixed line endings (#30)
+- [x] [Независимый блок v2 на высоте 106](tests/block_v2_vectors.py) и тест подписей разных сетей / Independent Python and OpenSSL block vector and signing-domain isolation tests
+- [x] [Повторная проверка истории v2](docs/V2_REPLAY.md) из конечного потока в памяти / Rebuild draft v2 state from a finite block stream
+- [x] [Фаззинг повторной проверки](fuzz/fuzz_targets/replay_v2.rs) и проверка обрыва файла после остановки процесса / Replay fuzzing and interrupted file fixture
+- [ ] RocksDB — атомарная запись, восстановление после сбоя и проверка на диске / Atomic persistence, crash recovery and disk tests
+- [ ] [Полные блоки v2](docs/WIRE_V2.md) — проверка прототипа и согласование активации / Test isolated full blocks and review activation (#25)
+- [ ] Согласовать активацию и подключение к Chain / Review activation and integrate with Chain
+- [ ] Долговременное хранение и сетевой запуск / Persistent storage and network deployment
+- [ ] Интеграция, регрессия и ретест открытых дефектов / Integration, regression and defect retests
+
+[src/policy.rs](src/policy.rs) принимает ровно M подписей по возрастающим индексам из N отсортированных уникальных ключей. Высота и MTP предыдущей цепочки проверяются включительно, зрелость награды дополнительно. Это эксперимент. Контекст можно получить из Chain и Mempool для следующего блока. Формат v1 не изменён.
+
+The standalone experiment requires exactly M signatures in increasing index order over N sorted distinct keys. Spend height and previous-chain MTP are inclusive minima. Coinbase maturity applies independently. Chain and Mempool expose the next-block context. No v1 encoding or activation changes.
+
+
+## Этапы / Stages
+
+| № | Русский | English |
+|---|---|---|
+| 1 | Ядро и проверка безопасности заголовков | Header consensus and security checks |
+| 2 | Транзакции, UTXO, coinbase, комиссии, mempool, multisig и блокировки | Transactions, UTXO, coinbase, fees, mempool, multisig and locks |
+| 3 | RocksDB, восстановление, накопленная работа, форки, реорганизация и режимы узлов | Persistence, recovery, cumulative work, forks, reorgs and node modes |
+| 4 | libp2p, синхронизация, защита сети и тесты нескольких узлов | Peer discovery, sync, network protection and multi-node tests |
+| 5 | HD-кошелёк, Bech32m, переводы, резервные копии, CLI, ПК, браузер и телефон | HD wallet, addresses, transfers, backups, CLI, desktop, web and mobile |
+| 6 | Соло-майнинг, пулы и награды | Solo mining, pools and rewards |
+| 7 | Обозреватель, API, мониторинг, документация, LIP и обсуждения | Explorer, API, monitoring, documentation, proposals and discussions |
+| 8 | Devnet, Testnet, нагрузка, независимый аудит и проверка экономики | Devnet, testnet, load testing, independent audit and economic review |
+| 9 | Запуск Mainnet и постепенная децентрализация | Mainnet launch and gradual decentralization |
+
+Открытые критические дефекты блокируют переход к следующему этапу. Награды Devnet существуют только в локальной памяти.
+
+Open critical defects block progression. Devnet rewards exist only in memory.

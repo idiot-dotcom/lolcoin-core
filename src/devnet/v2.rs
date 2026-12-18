@@ -1,0 +1,161 @@
+//! Isolated full-block experiment. No activation or migration from v1.
+//! Используем историю заголовков Devnet, но отдельный набор монет.
+
+pub mod replay;
+
+use super::{Hash, Header, BLOCK_LIMIT, HEADER_SIZE};
+use crate::policy_codec::Condition;
+use crate::transfer::OutPoint;
+use crate::utxo_v2::{self, Changes, Coin, Snapshot, Utxos};
+use crate::wire::merkle_root;
+use crate::wire_v2::Output;
+use crate::BLOCK_SUBSIDY;
+use sha2::{Digest, Sha256};
+
+const REWARD: [u8; 5] = [0, 0, 0, 2, 1];
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    Header(super::Error),
+    Size,
+    Root,
+    Coinbase,
+    Reward,
+    Batch(utxo_v2::Error),
+}
+
+pub struct Chain {
+    history: super::Chain,
+    coins: Utxos,
+}
+
+fn frame(block: &mut Vec<u8>, bytes: &[u8]) -> Result<(), Error> {
+    if bytes.is_empty() || bytes.len() > BLOCK_LIMIT.saturating_sub(block.len() + 4) {
+        return Err(Error::Size);
+    }
+    block.extend((bytes.len() as u32).to_be_bytes());
+    block.extend(bytes);
+    Ok(())
+}
+
+fn transactions(mut body: &[u8]) -> Result<Vec<&[u8]>, Error> {
+    let mut raw = Vec::new();
+    while !body.is_empty() {
+        let (size, rest) = body.split_first_chunk::<4>().ok_or(Error::Size)?;
+        let len = u32::from_be_bytes(*size) as usize;
+        // Даже минимальная транзакция содержит версию, тип, высоту/счётчики и выход.
+        if len < 21 {
+            return Err(Error::Size);
+        }
+        let (tx, tail) = rest.split_at_checked(len).ok_or(Error::Size)?;
+        raw.push(tx);
+        body = tail;
+    }
+    Ok(raw)
+}
+
+fn reward(bytes: &[u8], height: u64, network: Hash) -> Result<(OutPoint, Coin), Error> {
+    let (prefix, policy) = bytes.split_first_chunk::<21>().ok_or(Error::Coinbase)?;
+    if prefix[..5] != REWARD || prefix[5..13] != height.to_be_bytes() {
+        return Err(Error::Coinbase);
+    }
+    let amount = u64::from_be_bytes(prefix[13..].try_into().unwrap());
+    let condition = Condition::decode(policy).map_err(|_| Error::Coinbase)?;
+    let txid = Sha256::new()
+        .chain_update(b"LOLCOIN/COINBASE/V2/DRAFT1")
+        .chain_update(network)
+        .chain_update(bytes)
+        .finalize()
+        .into();
+    let coin = Coin {
+        output: Output { amount, condition },
+        height,
+        coinbase: true,
+    };
+    Ok((OutPoint { txid, index: 0 }, coin))
+}
+
+impl Chain {
+    pub fn new() -> Result<Self, Error> {
+        Ok(Self {
+            history: super::Chain::new().map_err(Error::Header)?,
+            coins: Utxos::new(),
+        })
+    }
+
+    pub fn tip(&self) -> &Header {
+        self.history.tip()
+    }
+
+    pub fn snapshot(&self) -> Snapshot<'_> {
+        Snapshot {
+            network: self.history.network_id(),
+            height: self.history.height() + 1,
+            previous_mtp: self.history.median_time_past(),
+            coins: &self.coins,
+        }
+    }
+
+    pub fn mine_candidate(
+        &self,
+        time: u64,
+        payout: &Output,
+        batch: &[&[u8]],
+        attempts: u64,
+    ) -> Result<Vec<u8>, Error> {
+        let view = self.snapshot();
+        let mut first = REWARD.to_vec();
+        first.extend(view.height.to_be_bytes());
+        first.extend(payout.amount.to_be_bytes());
+        first.extend(payout.condition.encode());
+        let mut block = vec![0; HEADER_SIZE];
+        frame(&mut block, &first)?;
+        for tx in batch {
+            frame(&mut block, tx)?;
+        }
+        let raw = transactions(&block[HEADER_SIZE..])?;
+        let header = Header {
+            version: 2,
+            previous_hash: self.tip().hash(),
+            root: merkle_root(view.network, &raw).map_err(|_| Error::Root)?,
+            timestamp: time,
+            nonce: 0,
+        }
+        .mine(self.history.target().map_err(Error::Header)?, attempts)
+        .map_err(Error::Header)?;
+        block[..HEADER_SIZE].copy_from_slice(&header.encode());
+        Ok(block)
+    }
+
+    pub fn append_at(&mut self, block: &[u8], now: u64) -> Result<u128, Error> {
+        let header = self
+            .history
+            .check_header(block, now, 2)
+            .map_err(Error::Header)?;
+        let view = self.snapshot();
+        let raw = transactions(&block[HEADER_SIZE..])?;
+        let (first, batch) = raw.split_first().ok_or(Error::Coinbase)?;
+        if merkle_root(view.network, &raw).map_err(|_| Error::Root)? != header.root {
+            return Err(Error::Root);
+        }
+        let (point, coin) = reward(first, view.height, view.network)?;
+        // Награда недоступна переводам своего блока. До проверки суммы ничего не пишем.
+        let mut changes = if batch.is_empty() {
+            Changes::default()
+        } else {
+            view.prepare(batch).map_err(Error::Batch)?
+        };
+        let paid = u128::from(coin.output.amount);
+        let limit = changes.fees.checked_add(u128::from(BLOCK_SUBSIDY));
+        if paid == 0 || paid > limit.ok_or(Error::Reward)? {
+            return Err(Error::Reward);
+        }
+        if self.coins.contains_key(&point) || changes.created.contains_key(&point) {
+            return Err(Error::Batch(utxo_v2::Error::Collision));
+        }
+        changes.created.insert(point, coin);
+        let fees = changes.commit(&mut self.coins);
+        self.history.headers.push(header);
+        Ok(fees)
+    }
+}
