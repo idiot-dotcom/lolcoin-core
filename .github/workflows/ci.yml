@@ -38,3 +38,14 @@ jobs:
         run: |
           cargo +1.100.1 test --locked --release --test utxo_v2 -- --ignored --exact signed_v2_load --nocapture
           cargo +1.100.1 test --locked --release --test utxo_v2 -- --ignored --exact signed_v2_block_size_boundary --nocapture
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install 1.100.1 --profile minimal
+      - name: Run native Windows tests
+        run: cargo +1.100.1 test --locked --all-targets

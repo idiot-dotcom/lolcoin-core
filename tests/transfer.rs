@@ -418,12 +418,9 @@ fn transfer_batch_rejects_cross_transaction_double_spend_atomically() {
     assert_eq!(coins, before);
 }
 
-#[test]
-fn documented_v1_layout_matches_both_signing_apis() {
-    use sha2::{Digest, Sha256};
-
-    let ru = include_str!("../docs/SIGNATURES.md");
-    let en = include_str!("../docs/SIGNATURES.en.md");
+fn check_layout(ru: &str, en: &str) {
+    let ru = ru.replace("\r\n", "\n");
+    let en = en.replace("\r\n", "\n");
     let (_, block) = ru.split_once("```text\n").unwrap();
     let schema = block.split_once("```").unwrap().0;
     assert!(en.contains(schema));
@@ -441,7 +438,24 @@ fn documented_v1_layout_matches_both_signing_apis() {
         let message = ["18", "32", "32", "4", "8", "1 + 32"];
         assert_eq!(widths, [body.as_slice(), message.as_slice()].concat());
     }
+}
 
+const RU_LAYOUT: &str = include_str!("../docs/SIGNATURES.md");
+const EN_LAYOUT: &str = include_str!("../docs/SIGNATURES.en.md");
+
+#[test]
+fn signature_docs_accept_mixed_checkout_line_endings() {
+    let ru = RU_LAYOUT.replace("\r\n", "\n");
+    let en = EN_LAYOUT.replace("\r\n", "\n");
+    check_layout(&ru.replace('\n', "\r\n"), &en);
+    check_layout(&ru, &en.replace('\n', "\r\n"));
+}
+
+#[test]
+fn documented_v1_layout_matches_both_signing_apis() {
+    use sha2::{Digest, Sha256};
+
+    check_layout(RU_LAYOUT, EN_LAYOUT);
     let (tx, coins) = setup();
     let (core, keys) = authorization_view(&tx);
     let mut hash = Sha256::new();

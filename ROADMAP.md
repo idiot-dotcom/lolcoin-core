@@ -29,6 +29,7 @@
 - [x] [Экспериментальный mempool v2 по снимку / Experimental snapshot-based v2 mempool](src/mempool/v2.rs)
 - [x] [Нагрузочный тест подписанных блоков v2](tests/utxo_v2.rs) и [фаззинг полного блока](fuzz/fuzz_targets/block_v2.rs) подключены к CI / Signed v2 load and block fuzz tests wired into CI
 - [x] [Тесты блоков v2](tests/utxo_v2.rs) для 999 999, 1 000 000 и 1 000 001 байта, зависимых переводов и отката / v2 block size boundaries, dependent spends and rollback tests
+- [x] Windows CI — cargo test --locked --all-targets, проверка LF и CRLF / Native Windows tests and mixed line endings (#30)
 - [ ] [Полные блоки v2](docs/WIRE_V2.md) — проверка прототипа и согласование активации / Test isolated full blocks and review activation (#25)
 - [ ] Согласовать активацию и подключение к Chain / Review activation and integrate with Chain
 - [ ] Долговременное хранение и сетевой запуск / Persistent storage and network deployment
