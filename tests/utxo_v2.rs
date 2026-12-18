@@ -83,12 +83,22 @@ fn spend_on(
     amounts: &[u64],
     quorum: [usize; 2],
 ) -> Transaction {
+    let outputs = amounts.iter().copied().map(output).collect();
+    sign_outputs(network, set, points, outputs, quorum)
+}
+
+fn sign_outputs(
+    network: [u8; 32],
+    set: &Utxos,
+    points: &[OutPoint],
+    outputs: Vec<Output>,
+    quorum: [usize; 2],
+) -> Transaction {
     let mut sources = Vec::new();
     for &point in points {
         let previous = pay(&set[&point].output);
         sources.push(Source { point, previous });
     }
-    let outputs: Vec<_> = amounts.iter().copied().map(output).collect();
     let targets: Vec<_> = outputs.iter().map(pay).collect();
     let signing = Signing::new(network, &sources, &targets).unwrap();
     let keys = signers();
@@ -613,4 +623,156 @@ fn signed_v2_load() {
     assert_eq!(units, 1109 * u128::from(BLOCK_SUBSIDY));
     let elapsed = start.elapsed();
     eprintln!("v2 height=1109 tx=10000 proofs=20000 units={units} elapsed={elapsed:?}");
+}
+
+fn mature_chain() -> (Chain, OutPoint) {
+    let mut chain = Chain::new().unwrap();
+    extend(&mut chain, 1);
+    let first = *chain.snapshot().coins.keys().next().unwrap();
+    for height in 2..=105 {
+        extend(&mut chain, height);
+    }
+    (chain, first)
+}
+
+// Compare all consensus-relevant coin fields, including locks and signer order.
+type CoinRecord = (OutPoint, u64, bool, u64, Vec<u8>);
+
+fn inventory(chain: &Chain) -> Vec<CoinRecord> {
+    let mut rows = Vec::new();
+    for (&point, coin) in chain.snapshot().coins {
+        let amount = coin.output.amount;
+        let policy = coin.output.condition.encode();
+        rows.push((point, coin.height, coin.coinbase, amount, policy));
+    }
+    rows
+}
+
+#[test]
+fn dependent_block_rolls_back_on_late_failure_and_accepts_retry() {
+    let (mut chain, source) = mature_chain();
+    let before = inventory(&chain);
+    let tip = chain.tip().clone();
+    let view = chain.snapshot();
+    let net = view.network;
+    let parent = payment(&chain, source);
+    let tx = Transaction::decode(&parent).unwrap();
+    let link = OutPoint {
+        txid: tx.txid(net).unwrap(),
+        index: 0,
+    };
+    let coin = Coin {
+        output: tx.outputs.into_iter().next().unwrap(),
+        height: view.height,
+        coinbase: false,
+    };
+    let pending = Utxos::from([(link, coin)]);
+    let mut tx = spend_on(net, &pending, &[link], &[BLOCK_SUBSIDY - 12], [1, 2]);
+    let final_point = OutPoint {
+        txid: tx.txid(net).unwrap(),
+        index: 0,
+    };
+    let child = tx.encode().unwrap();
+    tx.inputs[0].proofs[1].signature[0] ^= 1;
+    let invalid = tx.encode().unwrap();
+    let payout = output(BLOCK_SUBSIDY + 12);
+    let signature = SignError::Policy(PolicyError::InvalidSignature);
+
+    // Re-mine each case so the Merkle check succeeds before the batch fails.
+    let cases = [
+        ([&child, &parent], Error::Missing),
+        ([&parent, &parent], Error::Duplicate),
+        ([&parent, &invalid], Error::Signing(signature)),
+    ];
+    for ([first, second], error) in cases {
+        let batch = [first.as_slice(), second.as_slice()];
+        let block = chain
+            .mine_candidate(6360, &payout, &batch, 100_000)
+            .unwrap();
+        let result = chain.append_at(&block, 6360);
+        assert_eq!(result, Err(BlockError::Batch(error)));
+        assert_eq!(chain.tip(), &tip);
+        assert_eq!(inventory(&chain), before);
+    }
+
+    let mut pool = Mempool::new(chain.snapshot(), BLOCK_LIMIT);
+    pool.admit(&parent).unwrap();
+    pool.admit(&child).unwrap();
+    let selected = pool.select(BLOCK_LIMIT - 1024);
+    assert_eq!(selected, vec![parent.as_slice(), child.as_slice()]);
+    let block = chain
+        .mine_candidate(6360, &payout, &selected, 100_000)
+        .unwrap();
+    drop(pool);
+    assert_eq!(chain.append_at(&block, 6360), Ok(12));
+    let coins = chain.snapshot().coins;
+    assert!(!coins.contains_key(&source));
+    assert!(!coins.contains_key(&link));
+    assert_eq!(coins[&final_point].output.amount, BLOCK_SUBSIDY - 12);
+    let total: u128 = coins.values().map(|c| u128::from(c.output.amount)).sum();
+    assert_eq!(total, 106 * u128::from(BLOCK_SUBSIDY));
+}
+
+fn large_payment(chain: &Chain, source: OutPoint, three: usize, two: usize) -> Vec<u8> {
+    let keys = signers().map(|k| k.verifying_key().to_bytes());
+    let mut outputs = Vec::with_capacity(three + two);
+    for i in 0..three + two {
+        let condition = Condition::new(&Policy {
+            keys: if i < three { &keys } else { &keys[..2] },
+            threshold: 2,
+            locks: Locks::default(),
+        })
+        .unwrap();
+        outputs.push(Output {
+            amount: 1,
+            condition,
+        });
+    }
+    let change = BLOCK_SUBSIDY - outputs.len() as u64;
+    outputs[0].amount += change;
+    let view = chain.snapshot();
+    sign_outputs(view.network, view.coins, &[source], outputs, [0, 2])
+        .encode()
+        .unwrap()
+}
+
+#[test]
+#[ignore = "release boundary test in Rust CI"]
+fn signed_v2_block_size_boundary() {
+    // 408 fixed bytes including both frame lengths and two proofs.
+    // Three-key outputs cost 127 bytes, two-key outputs cost 95.
+    for (size, three, two) in [
+        (999_999, 7793, 104),
+        (1_000_000, 7796, 100),
+        (1_000_001, 7799, 96),
+    ] {
+        let (mut chain, source) = mature_chain();
+        let tx = large_payment(&chain, source, three, two);
+        let payout = output(BLOCK_SUBSIDY);
+        let mut prefix = chain.mine_candidate(6360, &payout, &[], 100_000).unwrap();
+        assert_eq!(prefix.len() + 4 + tx.len(), size);
+        let candidate = chain.mine_candidate(6360, &payout, &[&tx], 100_000);
+        if size > BLOCK_LIMIT {
+            assert_eq!(candidate, Err(BlockError::Size));
+            let before = inventory(&chain);
+            let tip = chain.tip().clone();
+            // Incoming blocks must fail on size before even checking the root.
+            prefix.extend((tx.len() as u32).to_be_bytes());
+            prefix.extend(tx);
+            let error = BlockError::Header(lolcoin_core::devnet::Error::Size);
+            assert_eq!(chain.append_at(&prefix, 6360), Err(error));
+            assert_eq!(chain.tip(), &tip);
+            assert_eq!(inventory(&chain), before);
+        } else {
+            let block = candidate.unwrap();
+            assert_eq!(block.len(), size);
+            assert_eq!(chain.append_at(&block, 6360), Ok(0));
+            let coins = chain.snapshot().coins;
+            assert!(!coins.contains_key(&source));
+            assert_eq!(coins.len(), 105 + three + two);
+            let sum: u128 = coins.values().map(|c| u128::from(c.output.amount)).sum();
+            assert_eq!(sum, 106 * u128::from(BLOCK_SUBSIDY));
+        }
+        eprintln!("v2 bytes={size} outputs={}", three + two);
+    }
 }

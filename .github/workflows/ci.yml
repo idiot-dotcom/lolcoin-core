@@ -37,3 +37,4 @@ jobs:
         timeout-minutes: 5
         run: |
           cargo +1.100.1 test --locked --release --test utxo_v2 -- --ignored --exact signed_v2_load --nocapture
+          cargo +1.100.1 test --locked --release --test utxo_v2 -- --ignored --exact signed_v2_block_size_boundary --nocapture
