@@ -515,7 +515,10 @@ fn pool_to_block_checks_previous_mtp_reward_and_atomicity() {
         .mine_candidate(6060, &payout, &[&tx], 100_000)
         .unwrap();
     let locked = Error::Signing(SignError::Policy(PolicyError::TimeLocked));
-    assert_eq!(chain.append_at(&early, 6060), Err(BlockError::Batch(locked)));
+    assert_eq!(
+        chain.append_at(&early, 6060),
+        Err(BlockError::Batch(locked))
+    );
     for height in 101..=105 {
         extend(&mut chain, height);
     }
