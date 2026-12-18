@@ -5,7 +5,7 @@
 ## Текущие задачи / Current work
 
 - [x] Цепочка заголовков Devnet, SHA-256 PoW, ASERT, MTP / Devnet header chain and validation
-- [x] В ветке PR #11 подключены двенадцать fuzz-целей и аудит двух Cargo.lock / Twelve fuzz targets and two lockfile audits in PR #11
+- [x] В ветке PR #11 подключены тринадцать fuzz-целей и аудит двух Cargo.lock / Thirteen fuzz targets and two lockfile audits in PR #11
 - [x] В PR #11 проверяются подписи Ed25519, комиссии и откат пакета UTXO / Isolated signature, fee and batch rollback checks in PR #11
 - [ ] [TASK-001](https://github.com/idiot-dotcom/lolcoin-core/issues/17) — согласовать подписи / review signing rules
 - [ ] [TASK-002](https://github.com/idiot-dotcom/lolcoin-core/issues/20) — согласовать формат, txid, Merkle, Genesis и выпуск / approve encoding, txid, Merkle, genesis and issuance
@@ -24,6 +24,7 @@
 - [x] [Проверка контекста блокировок по истории Devnet / Devnet history lock previews](tests/policy_history.rs) — Chain, Mempool, MTP
 - [x] [Экспериментальный кодек переводов v2 / Experimental v2 transfer codec](docs/WIRE_V2.md) и fuzz-тест / and fuzz test
 - [x] [Проверка независимых переводов v2 по снимку UTXO / Validate independent v2 transfers against a UTXO snapshot](src/utxo_v2.rs)
+- [x] Fuzz-тест UTXO v2 с проверкой комиссий и повторной траты / v2 snapshot fuzzing for fees and double spending
 - [ ] Согласовать формат и подключение условий к UTXO, Chain и mempool / Review encoding and integrate with UTXO, Chain and mempool
 - [ ] Долговременное хранение и сетевой запуск / Persistent storage and network deployment
 - [ ] Интеграция, регрессия и ретест открытых дефектов / Integration, regression and defect retests

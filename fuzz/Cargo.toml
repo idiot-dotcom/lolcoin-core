@@ -96,3 +96,10 @@ path = "fuzz_targets/wire_v2.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "utxo_v2"
+path = "fuzz_targets/utxo_v2.rs"
+test = false
+doc = false
+bench = false

@@ -35,3 +35,11 @@ The snapshot is immutable. Duplicate detection is scoped to a single call. No ou
 ```sh
 cargo test --locked --test utxo_v2
 ```
+
+Цель utxo_v2 проверяет два подписанных входа и один выход. Для произвольной суммы проверяются ноль, перерасход и точная комиссия. После подмены данных или повторной траты исходный перевод снова проверяется на том же снимке.
+
+The utxo_v2 target checks two signed inputs and one output. It models zero amounts, overspending and exact fees. After mutation or replay, it rechecks the original spend on the same snapshot.
+
+```sh
+cargo +nightly-2026-12-16 fuzz run utxo_v2 -- -max_total_time=30 -max_len=25
+```
