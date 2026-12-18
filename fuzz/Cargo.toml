@@ -89,3 +89,10 @@ path = "fuzz_targets/policy_signing.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "wire_v2"
+path = "fuzz_targets/wire_v2.rs"
+test = false
+doc = false
+bench = false
