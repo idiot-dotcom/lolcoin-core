@@ -51,10 +51,10 @@ fn signing_output(output: &Output) -> policy_signing::Output<'_> {
 }
 
 #[derive(Default)]
-struct Changes {
+pub(crate) struct Changes {
     spent: BTreeSet<OutPoint>,
-    created: Utxos,
-    fees: u128,
+    pub(crate) created: Utxos,
+    pub(crate) fees: u128,
 }
 
 /// Apply an ordered batch only after every transfer succeeds.
@@ -73,16 +73,22 @@ pub fn apply_batch(
         coins,
     }
     .prepare(batch)?;
-    for point in &changes.spent {
-        coins.remove(point);
-    }
-    for (point, coin) in changes.created {
-        // Потомок мог уже потратить выход родителя в этом же пакете.
-        if !changes.spent.contains(&point) {
-            coins.insert(point, coin);
+    Ok(changes.commit(coins))
+}
+
+impl Changes {
+    pub(crate) fn commit(self, coins: &mut Utxos) -> u128 {
+        for point in &self.spent {
+            coins.remove(point);
         }
+        for (point, coin) in self.created {
+            // Потомок мог уже потратить выход родителя в этом же пакете.
+            if !self.spent.contains(&point) {
+                coins.insert(point, coin);
+            }
+        }
+        self.fees
     }
-    Ok(changes.fees)
 }
 
 impl Snapshot<'_> {
@@ -91,7 +97,7 @@ impl Snapshot<'_> {
         Ok(self.prepare(batch)?.fees)
     }
 
-    fn prepare(&self, batch: &[&[u8]]) -> Result<Changes, Error> {
+    pub(crate) fn prepare(&self, batch: &[&[u8]]) -> Result<Changes, Error> {
         if batch.is_empty() {
             return Err(Error::Empty);
         }

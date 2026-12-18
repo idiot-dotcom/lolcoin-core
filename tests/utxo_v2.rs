@@ -73,6 +73,16 @@ fn signed(coins: &Utxos, indices: &[u32], amounts: &[u64]) -> Transaction {
 }
 
 fn spend(set: &Utxos, points: &[OutPoint], amounts: &[u64], quorum: [usize; 2]) -> Transaction {
+    spend_on(NET, set, points, amounts, quorum)
+}
+
+fn spend_on(
+    network: [u8; 32],
+    set: &Utxos,
+    points: &[OutPoint],
+    amounts: &[u64],
+    quorum: [usize; 2],
+) -> Transaction {
     let mut sources = Vec::new();
     for &point in points {
         let previous = pay(&set[&point].output);
@@ -80,7 +90,7 @@ fn spend(set: &Utxos, points: &[OutPoint], amounts: &[u64], quorum: [usize; 2]) 
     }
     let outputs: Vec<_> = amounts.iter().copied().map(output).collect();
     let targets: Vec<_> = outputs.iter().map(pay).collect();
-    let signing = Signing::new(NET, &sources, &targets).unwrap();
+    let signing = Signing::new(network, &sources, &targets).unwrap();
     let keys = signers();
     let mut inputs = Vec::new();
     for (i, source) in sources.iter().enumerate() {
@@ -454,4 +464,96 @@ fn pool_and_snapshot_reject_collisions_when_inputs_are_present() {
     assert_eq!(pool.used_bytes(), 0);
     let valid = signed(&set, &[0], &[48]).encode().unwrap();
     pool.admit(&valid).unwrap();
+}
+
+use lolcoin_core::devnet::v2::{Chain, Error as BlockError};
+use lolcoin_core::BLOCK_SUBSIDY;
+
+fn extend(chain: &mut Chain, height: u64) {
+    let time = height * 60;
+    let block = chain
+        .mine_candidate(time, &output(BLOCK_SUBSIDY), &[], 100_000)
+        .unwrap();
+    assert_eq!(chain.append_at(&block, time), Ok(0));
+}
+
+#[test]
+fn draft_header_is_rejected_by_v1_and_bad_frames_leave_genesis_intact() {
+    let mut chain = Chain::new().unwrap();
+    let genesis = chain.tip().clone();
+    let mut block = chain
+        .mine_candidate(60, &output(BLOCK_SUBSIDY), &[], 100_000)
+        .unwrap();
+    let mut v1 = lolcoin_core::devnet::Chain::new().unwrap();
+    assert!(v1.append_at(&block, 60).is_err());
+    assert_eq!(v1.height(), 0);
+    block[84..88].copy_from_slice(&u32::MAX.to_be_bytes());
+    assert_eq!(chain.append_at(&block, 60), Err(BlockError::Size));
+    assert_eq!(chain.tip(), &genesis);
+    assert!(chain.snapshot().coins.is_empty());
+}
+
+fn payment(chain: &Chain, source: OutPoint) -> Vec<u8> {
+    let view = chain.snapshot();
+    let amounts = [BLOCK_SUBSIDY - 7];
+    spend_on(view.network, view.coins, &[source], &amounts, [0, 2])
+        .encode()
+        .unwrap()
+}
+
+#[test]
+fn pool_to_block_checks_previous_mtp_reward_and_atomicity() {
+    let mut chain = Chain::new().unwrap();
+    extend(&mut chain, 1);
+    let source = *chain.snapshot().coins.keys().next().unwrap();
+    for height in 2..=100 {
+        extend(&mut chain, height);
+    }
+    let tx = payment(&chain, source);
+    let payout = output(BLOCK_SUBSIDY + 7);
+    let early = chain
+        .mine_candidate(6060, &payout, &[&tx], 100_000)
+        .unwrap();
+    let locked = Error::Signing(SignError::Policy(PolicyError::TimeLocked));
+    assert_eq!(chain.append_at(&early, 6060), Err(BlockError::Batch(locked)));
+    for height in 101..=105 {
+        extend(&mut chain, height);
+    }
+    assert_eq!(chain.snapshot().previous_mtp, 6000);
+    let tip = chain.tip().clone();
+    let mut pool = Mempool::new(chain.snapshot(), BLOCK_LIMIT);
+    pool.admit(&tx).unwrap();
+    let selected = pool.select(BLOCK_LIMIT - 1024);
+    let excess = output(BLOCK_SUBSIDY + 8);
+    let bad = chain
+        .mine_candidate(6360, &excess, &selected, 100_000)
+        .unwrap();
+    let good = chain
+        .mine_candidate(6360, &payout, &selected, 100_000)
+        .unwrap();
+    drop(pool);
+    let mut corrupted = good.clone();
+    *corrupted.last_mut().unwrap() ^= 1;
+    assert_eq!(chain.append_at(&corrupted, 6360), Err(BlockError::Root));
+    assert_eq!(chain.append_at(&bad, 6360), Err(BlockError::Reward));
+    assert_eq!(chain.tip(), &tip);
+    assert_eq!(chain.snapshot().coins.len(), 105);
+    assert!(chain.snapshot().coins.contains_key(&source));
+    assert_eq!(chain.append_at(&good, 6360), Ok(7));
+    let coins = chain.snapshot().coins;
+    assert!(!coins.contains_key(&source));
+    let total: u128 = coins.values().map(|c| u128::from(c.output.amount)).sum();
+    assert_eq!(total, 106 * u128::from(BLOCK_SUBSIDY));
+    assert!(chain.append_at(&good, 6360).is_err());
+}
+
+#[test]
+fn draft_thousand_blocks_preserve_issuance() {
+    let mut chain = Chain::new().unwrap();
+    for height in 1..=1000 {
+        extend(&mut chain, height);
+    }
+    let coins = chain.snapshot().coins;
+    assert_eq!(coins.len(), 1000);
+    assert!(coins.values().all(|c| c.output.amount == BLOCK_SUBSIDY));
 }

@@ -67,3 +67,13 @@ mempool::v2::Mempool работает с неизменяемым снимком
 mempool::v2::Mempool borrows an immutable v2 UTXO snapshot. Call refresh with a fresh snapshot of the same network after a tip change before using the pool again. Release the borrow before mutating the source set in place. There is no automatic Chain subscription.
 
 Submit parents first. Admission checks conditions and proofs before reserving inputs. Conflicts and duplicate txids are rejected. Both pool versions share fee-rate ordering and dependency-aware eviction. The caller deducts block overhead from the selection budget and revalidates the selected batch before application. A child can survive parent confirmation. Refresh reports readmission failures, not confirmation status.
+
+## Полный блок / Full block draft
+
+Только devnet::v2::Chain. После общего пустого Genesis заголовок имеет версию 2. Каждый элемент тела начинается с длины u32 без учёта самой длины. До конца блока идут одна награда и ноль или более переводов. Первая запись содержит версию u32 = 2, вид u8 = 1, высоту u64, сумму u64 и одно условие до конца записи. Txid награды равен SHA-256 от ASCII LOLCOIN/COINBASE/V2/DRAFT1, идентификатора сети и записи без длины. Индекс выхода 0. Merkle использует алгоритм v1 по полным записям без длин. Лимит включает заголовок и все длины. При отборе из очереди учитывайте ещё 4 байта на каждый перевод.
+
+Only devnet::v2::Chain accepts these test blocks. After the shared empty genesis, use header version 2. Frame each record with its u32 byte length excluding the prefix. Read one reward then zero or more signed transfers to EOF. Reward fields are u32 version 2, u8 kind 1, u64 height, u64 amount and one condition consuming the remainder. Hash ASCII LOLCOIN/COINBASE/V2/DRAFT1 followed by network ID and unframed reward with SHA-256 for output index zero. Use the v1 Merkle algorithm on complete unframed records. The block limit includes the header and all length prefixes. Budget four extra bytes per selected transfer.
+
+Предложение для согласования — оставить v1 без изменений. Для отдельной тестовой сети до запуска утвердить отдельный Genesis и домен сети, формат награды, поддержку нескольких выходов и правила перехода. Миграция UTXO отсутствует.
+
+Activation proposal pending approval. Keep v1 unchanged. Before launching a separate test network agree on distinct genesis and network domain, reward layout, multiple payouts and transition rules. No UTXO migration.

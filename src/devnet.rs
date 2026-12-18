@@ -1,5 +1,7 @@
 //! Отдельная Devnet v1. Время отсчитывается от синтетического Genesis.
 
+pub mod v2;
+
 use crate::chain::{MAX_FUTURE_SECONDS, MEDIAN_WINDOW};
 use crate::consensus::{validate_proof_of_work, ConsensusError};
 use crate::difficulty::next_target;
@@ -180,16 +182,26 @@ impl Chain {
 
     /// Время now задаётся локальными часами узла или тестовым стендом.
     pub fn append_at(&mut self, block: &[u8], now: u64) -> Result<u128, Error> {
+        let header = self.check_header(block, now, 1)?;
+        let body = &block[HEADER_SIZE..];
+        let height = self.height() + 1;
+        let result = apply_body(self.network, height, header.root, body, &mut self.coins);
+        let fees = result.map_err(Error::Body)?;
+        self.headers.push(header);
+        Ok(fees)
+    }
+
+    fn check_header(&self, block: &[u8], now: u64, version: u32) -> Result<Header, Error> {
         use ConsensusError::*;
 
         if block.len() > BLOCK_LIMIT {
             return Err(Error::Size);
         }
-        let (bytes, body) = block
+        let (bytes, _) = block
             .split_first_chunk::<HEADER_SIZE>()
             .ok_or(Error::Size)?;
         let header = Header::decode(bytes);
-        if header.version != 1 {
+        if header.version != version {
             return Err(Error::Consensus(UnsupportedVersion));
         }
         if header.previous_hash != self.tip().hash() {
@@ -203,10 +215,6 @@ impl Chain {
         if header.timestamp > now.saturating_add(MAX_FUTURE_SECONDS) {
             return Err(Error::Consensus(TimestampTooFarInFuture));
         }
-        let height = self.height() + 1;
-        let result = apply_body(self.network, height, header.root, body, &mut self.coins);
-        let fees = result.map_err(Error::Body)?;
-        self.headers.push(header);
-        Ok(fees)
+        Ok(header)
     }
 }
