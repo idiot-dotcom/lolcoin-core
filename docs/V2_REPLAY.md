@@ -15,3 +15,11 @@ Chain::replay creates a fresh chain from local genesis. Supply a finite reader o
 Pass a separately trusted network ID, height and tip hash plus the current synthetic Devnet time. An old matching history and checkpoint cannot by themselves detect rollback. In the child process test the original chain provides the expected tip over a trusted pipe.
 
 Lengths are checked before buffer growth. Every record passes normal append_at validation. Only clean EOF at the expected height and a matching tip return a replacement chain. Headers and UTXOs stay in memory. The mempool must be rebuilt separately. Disk durability, atomic storage transactions and crash recovery remain untested.
+
+## Проверка прерванной записи / Interrupted file test
+
+В disk_replay_after_writer_termination процесс записывает и синхронизирует полную копию с одним блоком и отдельный файл с половиной следующей записи. Родитель дожидается сигнала, принудительно останавливает процесс с открытыми файлами и заново открывает обе копии. Проверяется доступность первой копии и отказ на высоте 2 для второй. Это тест чтения файлов после остановки процесса. Он не моделирует потерю питания, автоматический выбор копии или запись транзакции RocksDB.
+
+The writer syncs a complete one-block file and a separate file ending halfway through record two. The parent kills the writer with both files open, then checks full replay and the exact truncation error. This does not simulate power loss, automatic generation selection or RocksDB transactions.
+
+replay_v2 проверяет короткие чтения, прерывание перед EOF, обрыв, изменение байта, лишние данные, неверную длину, сеть, высоту и вершину. / replay_v2 covers short reads, interruption before EOF, truncation, a bit flip, trailing data and incorrect lengths, network, height and tip.

@@ -110,3 +110,10 @@ path = "fuzz_targets/block_v2.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "replay_v2"
+path = "fuzz_targets/replay_v2.rs"
+test = false
+doc = false
+bench = false

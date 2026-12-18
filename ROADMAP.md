@@ -5,7 +5,7 @@
 ## Текущие задачи / Current work
 
 - [x] Цепочка заголовков Devnet, SHA-256 PoW, ASERT, MTP / Devnet header chain and validation
-- [x] В ветке PR #11 подключены четырнадцать fuzz-целей и аудит двух Cargo.lock / Fourteen fuzz targets and two lockfile audits in PR #11
+- [x] В ветке PR #11 подключены пятнадцать fuzz-целей и аудит двух Cargo.lock / Fifteen fuzz targets and two lockfile audits in PR #11
 - [x] В PR #11 проверяются подписи Ed25519, комиссии и откат пакета UTXO / Isolated signature, fee and batch rollback checks in PR #11
 - [ ] [TASK-001](https://github.com/idiot-dotcom/lolcoin-core/issues/17) — согласовать подписи / review signing rules
 - [ ] [TASK-002](https://github.com/idiot-dotcom/lolcoin-core/issues/20) — согласовать формат, txid, Merkle, Genesis и выпуск / approve encoding, txid, Merkle, genesis and issuance
@@ -32,6 +32,7 @@
 - [x] Windows CI — cargo test --locked --all-targets, проверка LF и CRLF / Native Windows tests and mixed line endings (#30)
 - [x] [Независимый блок v2 на высоте 106](tests/block_v2_vectors.py) и тест подписей разных сетей / Independent Python and OpenSSL block vector and signing-domain isolation tests
 - [x] [Повторная проверка истории v2](docs/V2_REPLAY.md) из конечного потока в памяти / Rebuild draft v2 state from a finite block stream
+- [x] [Фаззинг повторной проверки](fuzz/fuzz_targets/replay_v2.rs) и проверка обрыва файла после остановки процесса / Replay fuzzing and interrupted file fixture
 - [ ] RocksDB — атомарная запись, восстановление после сбоя и проверка на диске / Atomic persistence, crash recovery and disk tests
 - [ ] [Полные блоки v2](docs/WIRE_V2.md) — проверка прототипа и согласование активации / Test isolated full blocks and review activation (#25)
 - [ ] Согласовать активацию и подключение к Chain / Review activation and integrate with Chain

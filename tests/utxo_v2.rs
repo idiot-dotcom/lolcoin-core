@@ -994,3 +994,71 @@ fn replay_in_fresh_process() {
     assert!(output.status.success(), "{log}");
     assert!(log.contains("replay accepted height 107"), "{log}");
 }
+
+#[test]
+fn disk_replay_after_writer_termination() {
+    use std::fs::{self, File};
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::process::{Command, Stdio};
+
+    const CHILD: &str = "LOLCOIN_TEST_ARCHIVE_DIR";
+    const READY: &str = "archive writer ready";
+    if let Some(dir) = std::env::var_os(CHILD) {
+        let dir = std::path::PathBuf::from(dir);
+        let mut chain = Chain::new().unwrap();
+        let mut data = Vec::new();
+        record(&mut data, &reward_block(&mut chain, 1));
+        let mut stable = File::create_new(dir.join("stable")).unwrap();
+        stable.write_all(&data).unwrap();
+        stable.sync_all().unwrap();
+
+        // Stop halfway through the next block while both files are still open.
+        let mut staging = File::create_new(dir.join("staging")).unwrap();
+        staging.write_all(&data).unwrap();
+        data.clear();
+        record(&mut data, &reward_block(&mut chain, 2));
+        staging.write_all(&data[..data.len() / 2]).unwrap();
+        staging.sync_all().unwrap();
+        println!("{READY}");
+        std::io::stdout().flush().unwrap();
+        let _ = std::io::stdin().read_exact(&mut [0]);
+        panic!("writer should have been terminated");
+    }
+
+    let name = format!("lolcoin-replay-{}", std::process::id());
+    let dir = std::env::temp_dir().join(name);
+    fs::create_dir(&dir).unwrap();
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .arg("--exact")
+        .arg("disk_replay_after_writer_termination")
+        .arg("--nocapture")
+        .env(CHILD, &dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let reader = BufReader::new(child.stdout.take().unwrap());
+    let ready = reader.lines().any(|line| line.unwrap().contains(READY));
+    assert!(ready);
+    child.kill().unwrap();
+    assert!(!child.wait().unwrap().success());
+
+    // Obtain the expected tips independently from the deterministic fixture.
+    let mut expected = Chain::new().unwrap();
+    extend(&mut expected, 1);
+    let stable = File::open(dir.join("stable")).unwrap();
+    let recovered = Chain::replay(stable, expected.checkpoint(), 120).unwrap();
+    assert_eq!(inventory(&recovered), inventory(&expected));
+    extend(&mut expected, 2);
+    let staging = File::open(dir.join("staging")).unwrap();
+    let result = Chain::replay(staging, expected.checkpoint(), 120);
+    let error = result.err().unwrap();
+    let ReplayError::Read { height, source } = error else {
+        panic!("expected a truncated second block");
+    };
+    assert_eq!(height, 2);
+    assert_eq!(source.kind(), std::io::ErrorKind::UnexpectedEof);
+    fs::remove_file(dir.join("staging")).unwrap();
+    fs::remove_file(dir.join("stable")).unwrap();
+    fs::remove_dir(dir).unwrap();
+}
