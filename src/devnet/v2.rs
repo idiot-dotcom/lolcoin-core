@@ -1,6 +1,8 @@
 //! Isolated full-block experiment. No activation or migration from v1.
 //! Используем историю заголовков Devnet, но отдельный набор монет.
 
+pub mod replay;
+
 use super::{Hash, Header, BLOCK_LIMIT, HEADER_SIZE};
 use crate::policy_codec::Condition;
 use crate::transfer::OutPoint;

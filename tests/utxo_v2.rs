@@ -476,15 +476,21 @@ fn pool_and_snapshot_reject_collisions_when_inputs_are_present() {
     pool.admit(&valid).unwrap();
 }
 
+use lolcoin_core::devnet::v2::replay::{Checkpoint, ReplayError};
 use lolcoin_core::devnet::v2::{Chain, Error as BlockError};
 use lolcoin_core::BLOCK_SUBSIDY;
 
-fn extend(chain: &mut Chain, height: u64) {
+fn reward_block(chain: &mut Chain, height: u64) -> Vec<u8> {
     let time = height * 60;
     let block = chain
         .mine_candidate(time, &output(BLOCK_SUBSIDY), &[], 100_000)
         .unwrap();
     assert_eq!(chain.append_at(&block, time), Ok(0));
+    block
+}
+
+fn extend(chain: &mut Chain, height: u64) {
+    reward_block(chain, height);
 }
 
 #[test]
@@ -575,8 +581,9 @@ fn draft_thousand_blocks_preserve_issuance() {
 #[ignore = "release load test in Rust CI"]
 fn signed_v2_load() {
     let mut chain = Chain::new().unwrap();
+    let mut archive = Vec::new();
     for height in 1..=109 {
-        extend(&mut chain, height);
+        record(&mut archive, &reward_block(&mut chain, height));
     }
     // Reuse ten independent outputs, paying one atomic unit per transfer.
     let mut points: Vec<_> = chain
@@ -608,6 +615,7 @@ fn signed_v2_load() {
             .unwrap();
         drop(pool);
         assert_eq!(chain.append_at(&block, time), Ok(10));
+        record(&mut archive, &block);
         let coins = chain.snapshot().coins;
         for point in &points {
             assert!(!coins.contains_key(point));
@@ -623,6 +631,12 @@ fn signed_v2_load() {
     assert_eq!(units, 1109 * u128::from(BLOCK_SUBSIDY));
     let elapsed = start.elapsed();
     eprintln!("v2 height=1109 tx=10000 proofs=20000 units={units} elapsed={elapsed:?}");
+    let start = std::time::Instant::now();
+    let restored = Chain::replay(&archive[..], chain.checkpoint(), 1109 * 60).unwrap();
+    let elapsed = start.elapsed();
+    assert_eq!(restored.checkpoint(), chain.checkpoint());
+    assert_eq!(inventory(&restored), inventory(&chain));
+    eprintln!("v2 replay bytes={} elapsed={elapsed:?}", archive.len());
 }
 
 fn mature_chain() -> (Chain, OutPoint) {
@@ -841,4 +855,138 @@ fn foreign_signature_is_rejected_without_reserving_the_local_input() {
         .unwrap();
     assert_eq!(chain.append_at(&retry, 6360), Ok(7));
     assert!(!chain.snapshot().coins.contains_key(&source));
+}
+
+fn record(archive: &mut Vec<u8>, block: &[u8]) {
+    archive.extend((block.len() as u32).to_be_bytes());
+    archive.extend(block);
+}
+
+#[test]
+fn replay_rejects_wrong_network_tip_lengths_and_read_errors() {
+    let chain = Chain::new().unwrap();
+    let genesis = chain.checkpoint();
+    let empty = Chain::replay(&[][..], genesis, 0).unwrap();
+    assert_eq!(empty.checkpoint(), genesis);
+    let mut wrong = genesis;
+    wrong.network[0] ^= 1;
+    let result = Chain::replay(&[][..], wrong, 0);
+    assert!(matches!(result, Err(ReplayError::Network)));
+    wrong = genesis;
+    wrong.tip[0] ^= 1;
+    let result = Chain::replay(&[][..], wrong, 0);
+    assert!(matches!(result, Err(ReplayError::Tip)));
+
+    let mut expected = genesis;
+    expected.height = 1;
+    for size in [0, 83, 1_000_001, u32::MAX] {
+        let result = Chain::replay(&size.to_be_bytes()[..], expected, 60);
+        let error = result.err().unwrap();
+        let ReplayError::Size { height, bytes } = error else {
+            panic!("expected size rejection before reading block bytes");
+        };
+        assert_eq!((height, bytes), (1, size as usize));
+    }
+
+    // A reader failure during the final EOF probe must not count as clean EOF.
+    struct Broken;
+    impl std::io::Read for Broken {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("read failure"))
+        }
+    }
+    let result = Chain::replay(Broken, genesis, 0);
+    let error = result.err().unwrap();
+    assert!(matches!(error, ReplayError::Read { height: 1, .. }));
+}
+
+#[test]
+fn replay_rejects_incomplete_corrupt_and_extra_records() {
+    let mut chain = Chain::new().unwrap();
+    let mut data = Vec::new();
+    record(&mut data, &reward_block(&mut chain, 1));
+    let end = data.len();
+    record(&mut data, &reward_block(&mut chain, 2));
+    let expected = chain.checkpoint();
+    for cut in [end, end + 3, data.len() - 1] {
+        let result = Chain::replay(&data[..cut], expected, 120);
+        let error = result.err().unwrap();
+        let ReplayError::Read { height, source } = error else {
+            panic!("expected an incomplete second record");
+        };
+        assert_eq!(height, 2);
+        assert_eq!(source.kind(), std::io::ErrorKind::UnexpectedEof);
+    }
+    data.push(0);
+    let result = Chain::replay(&data[..], expected, 120);
+    assert!(matches!(result, Err(ReplayError::Trailing)));
+    data.pop();
+    *data.last_mut().unwrap() ^= 1;
+    let result = Chain::replay(&data[..], expected, 120);
+    let error = result.err().unwrap();
+    let ReplayError::Invalid { height, source } = error else {
+        panic!("expected invalid block");
+    };
+    assert_eq!(height, 2);
+    assert_eq!(source, BlockError::Root);
+}
+
+#[test]
+fn replay_in_fresh_process() {
+    use std::io::{Read, Write};
+    use std::process::{Command, Stdio};
+
+    const CHILD: &str = "LOLCOIN_REPLAY_TEST_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let mut input = std::io::stdin().lock();
+        let mut tip = [0; 32];
+        input.read_exact(&mut tip).unwrap();
+        let expected = Checkpoint {
+            network: Chain::new().unwrap().snapshot().network,
+            height: 106,
+            tip,
+        };
+        let mut restored = Chain::replay(input, expected, 6360).unwrap();
+        let view = restored.snapshot();
+        assert_eq!(view.coins.len(), 106);
+        let total: u128 = view.coins.values().map(|c| u128::from(c.output.amount)).sum();
+        assert_eq!(total, 106 * u128::from(BLOCK_SUBSIDY));
+        extend(&mut restored, 107);
+        assert_eq!(restored.checkpoint().height, 107);
+        println!("replay accepted height 107");
+        return;
+    }
+
+    let mut chain = Chain::new().unwrap();
+    let mut data = Vec::new();
+    record(&mut data, &reward_block(&mut chain, 1));
+    let first = *chain.snapshot().coins.keys().next().unwrap();
+    for height in 2..=105 {
+        record(&mut data, &reward_block(&mut chain, height));
+    }
+    let tx = payment(&chain, first);
+    let payout = output(BLOCK_SUBSIDY + 7);
+    let block = chain
+        .mine_candidate(6360, &payout, &[&tx], 100_000)
+        .unwrap();
+    assert_eq!(chain.append_at(&block, 6360), Ok(7));
+    record(&mut data, &block);
+    let tip = chain.checkpoint().tip;
+    drop(chain);
+
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "replay_in_fresh_process", "--nocapture"])
+        .env(CHILD, "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut pipe = child.stdin.take().unwrap();
+    pipe.write_all(&tip).unwrap();
+    pipe.write_all(&data).unwrap();
+    drop(pipe);
+    let output = child.wait_with_output().unwrap();
+    let log = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{log}");
+    assert!(log.contains("replay accepted height 107"), "{log}");
 }
