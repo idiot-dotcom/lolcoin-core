@@ -704,6 +704,8 @@ fn dependent_block_rolls_back_on_late_failure_and_accepts_retry() {
         .mine_candidate(6360, &payout, &selected, 100_000)
         .unwrap();
     drop(pool);
+    #[cfg(target_os = "linux")]
+    compare_reference_block(final_point.txid, &block);
     assert_eq!(chain.append_at(&block, 6360), Ok(12));
     let coins = chain.snapshot().coins;
     assert!(!coins.contains_key(&source));
@@ -775,4 +777,68 @@ fn signed_v2_block_size_boundary() {
         }
         eprintln!("v2 bytes={size} outputs={}", three + two);
     }
+}
+
+#[cfg(target_os = "linux")]
+fn compare_reference_block(final_id: [u8; 32], block: &[u8]) {
+    let reference = std::process::Command::new("python3")
+        .arg("tests/block_v2_vectors.py")
+        .output()
+        .unwrap();
+    let errors = String::from_utf8_lossy(&reference.stderr);
+    assert!(reference.status.success(), "{errors}");
+    let bytes = reference.stdout.as_slice();
+    assert_eq!(bytes.len(), 32 + block.len());
+    assert_eq!(&bytes[..32], &final_id);
+    assert_eq!(&bytes[32..], block);
+}
+
+#[test]
+fn foreign_signature_is_rejected_without_reserving_the_local_input() {
+    let (mut chain, source) = mature_chain();
+    let before = inventory(&chain);
+    let tip = chain.tip().clone();
+    let view = chain.snapshot();
+    let mut other = view.network;
+    other[0] ^= 1;
+
+    // Keep the outpoint and the amounts identical to isolate the signing domain.
+    let amounts = [BLOCK_SUBSIDY - 7];
+    let tx = spend_on(other, view.coins, &[source], &amounts, [0, 2]);
+    let foreign = tx.encode().unwrap();
+    let local = payment(&chain, source);
+    let local_id = tx.txid(view.network).unwrap();
+    assert_ne!(local_id, tx.txid(other).unwrap());
+    let other_view = Snapshot {
+        network: other,
+        ..chain.snapshot()
+    };
+    assert_eq!(other_view.validate(&[&foreign]), Ok(7));
+    let invalid = denied(PolicyError::InvalidSignature);
+    assert_eq!(view.validate(&[&foreign]), invalid);
+    assert_eq!(other_view.validate(&[&local]), invalid);
+
+    let mut pool = Mempool::new(chain.snapshot(), BLOCK_LIMIT);
+    let reason = SignError::Policy(PolicyError::InvalidSignature);
+    let rejected = PoolError::Invalid(Error::Signing(reason));
+    assert_eq!(pool.admit(&foreign), Err(rejected));
+    assert_eq!(pool.used_bytes(), 0);
+    assert_eq!(pool.admit(&local), Ok(local_id));
+    drop(pool);
+
+    // Rebuild the Merkle root and PoW locally. Only the signature is foreign.
+    let payout = output(BLOCK_SUBSIDY + 7);
+    let block = chain
+        .mine_candidate(6360, &payout, &[&foreign], 100_000)
+        .unwrap();
+    let result = chain.append_at(&block, 6360);
+    assert_eq!(result, invalid.map_err(BlockError::Batch));
+    assert_eq!(chain.tip(), &tip);
+    assert_eq!(inventory(&chain), before);
+
+    let retry = chain
+        .mine_candidate(6360, &payout, &[&local], 100_000)
+        .unwrap();
+    assert_eq!(chain.append_at(&retry, 6360), Ok(7));
+    assert!(!chain.snapshot().coins.contains_key(&source));
 }

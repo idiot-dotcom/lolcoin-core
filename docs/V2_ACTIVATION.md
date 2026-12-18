@@ -16,3 +16,13 @@ The current in-memory experiment shares genesis with v1. No activation height is
 After genesis require v2 headers and [v2 framing](WIRE_V2.md). Retain v1 PoW, ASERT, MTP, block size and maturity. Allow one reward output from one atomic unit through 50 LOL plus fees. No carry-over. Require the signature threshold and all configured locks, inclusive at candidate height and previous MTP. Revalidate the pool on tip changes.
 
 Before launch approve genesis bytes and vectors, verify cross-network replay rejection, size boundaries, dependent transfers and restart recovery. Halt trials and preserve divergent blocks if results differ. Never switch rules on the running chain.
+
+## Проверки до запуска / Pre-launch checks
+
+В Linux-тесте dependent_block_rolls_back_on_late_failure_and_accepts_retry Python и OpenSSL независимо строят Genesis текущего эксперимента, 105 блоков с наградами и блок 106 с двумя связанными переводами. Rust сравнивает идентификатор последнего перевода и полные байты блока. Интервал ровно 60 секунд сохраняет исходную цель ASERT.
+
+Тест foreign_signature_is_rejected_without_reserving_the_local_input меняет один бит идентификатора сети при неизменных UTXO. Он проверяет подпись в обоих направлениях, отказ очереди и блока, затем приём местного перевода. После выбора нового Genesis нужны повторные проверки с реальными идентификаторами обеих сетей.
+
+On Linux, Python and OpenSSL independently build the current experimental genesis, 105 reward blocks and block 106 with a parent and child. Rust compares the final transaction ID and every block byte. Exact 60-second spacing keeps ASERT at its initial target.
+
+The domain test flips one network ID bit with identical UTXOs. It checks both signing directions, pool and block rejection, then a valid local spend. Repeat with the actual network IDs once the new genesis is defined.
