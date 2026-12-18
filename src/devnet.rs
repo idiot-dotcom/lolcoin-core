@@ -4,7 +4,8 @@ use crate::chain::{MAX_FUTURE_SECONDS, MEDIAN_WINDOW};
 use crate::consensus::{validate_proof_of_work, ConsensusError};
 use crate::difficulty::next_target;
 use crate::genesis::{devnet_anchor, DEVNET_POW_LIMIT, GENESIS_TIMESTAMP};
-use crate::transfer::Utxos;
+use crate::policy::SpendContext;
+use crate::transfer::{Coin, OutPoint, Utxos};
 use crate::wire::{apply_body, merkle_root, Transaction, BLOCK_LIMIT, HEADER_SIZE};
 use sha2::{Digest, Sha256};
 
@@ -104,6 +105,31 @@ impl Chain {
         &self.coins
     }
 
+    /// Median time of accepted headers, excluding any candidate.
+    /// Для короткой истории сохраняем верхнюю медиану Devnet v1.
+    pub fn median_time_past(&self) -> u64 {
+        let start = self.headers.len().saturating_sub(MEDIAN_WINDOW);
+        let mut times: Vec<_> = self.headers[start..].iter().map(|h| h.timestamp).collect();
+        times.sort_unstable();
+        times[times.len() / 2]
+    }
+
+    pub(crate) fn context_for_coin(&self, coin: &Coin) -> SpendContext {
+        SpendContext {
+            created_at: coin.height,
+            coinbase: coin.coinbase,
+            spend_height: self.height() + 1,
+            previous_mtp: self.median_time_past(),
+        }
+    }
+
+    /// Read-only preview for a confirmed output at the next height.
+    /// Условия DRAFT1 не входят в правила приёма блока v1.
+    pub fn spend_context(&self, point: &OutPoint) -> Option<SpendContext> {
+        let coin = self.coins.get(point)?;
+        Some(self.context_for_coin(coin))
+    }
+
     fn target(&self) -> Result<Hash, Error> {
         let anchor = devnet_anchor();
         next_target(
@@ -171,10 +197,7 @@ impl Chain {
         }
         validate_proof_of_work(header.hash(), self.target()?, DEVNET_POW_LIMIT)
             .map_err(Error::Consensus)?;
-        let start = self.headers.len().saturating_sub(MEDIAN_WINDOW);
-        let mut times: Vec<_> = self.headers[start..].iter().map(|h| h.timestamp).collect();
-        times.sort_unstable();
-        if header.timestamp <= times[times.len() / 2] {
+        if header.timestamp <= self.median_time_past() {
             return Err(Error::Consensus(TimestampTooOld));
         }
         if header.timestamp > now.saturating_add(MAX_FUTURE_SECONDS) {

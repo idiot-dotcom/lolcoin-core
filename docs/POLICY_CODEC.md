@@ -54,3 +54,17 @@ Linux requires Python 3 and OpenSSL 3. Python independently constructs both inpu
 cargo test --locked --test policy_signing
 cargo +nightly-2026-12-16 fuzz run policy_signing -- -max_total_time=30 -max_len=32
 ```
+
+## Контекст следующего блока / Next-block context
+
+Chain::spend_context берёт высоту создания и признак coinbase из UTXO. Высота траты равна высоте вершины плюс один. Chain::median_time_past сортирует время последних 11 принятых заголовков или всей доступной истории, включая Genesis, если она короче. При чётном числе значений берётся верхняя медиана. Время кандидата и локальные часы в расчёт не входят.
+
+Mempool::spend_context требует актуальную вершину, отклоняет занятый вход и учитывает выходы родителей в очереди. Такой выход получает высоту следующего блока. Отсутствующий выход возвращает None. Просмотр не резервирует входы. Условия DRAFT1 задаёт тест, и их проверка не включена в приём переводов или блоков v1.
+
+Chain::spend_context reads creation height and coinbase status from the UTXO set. The spend height is tip height plus one. Chain::median_time_past uses the last 11 accepted timestamps or the shorter available history including Genesis, with the upper median for even counts. Neither candidate time nor local time enters the median.
+
+Mempool::spend_context requires the current tip, rejects reserved inputs and includes unconfirmed parent outputs at the next height. Missing outputs return None. This read-only preview does not reserve inputs. Tests supply DRAFT1 conditions separately. Admission and block validation in v1 do not enforce them.
+
+```sh
+cargo test --locked --test policy_history
+```

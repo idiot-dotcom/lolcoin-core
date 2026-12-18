@@ -2,6 +2,7 @@
 //! Правила приёма в очередь не участвуют в проверке блоков.
 
 use crate::devnet::Chain;
+use crate::policy::SpendContext;
 use crate::transfer::{Coin, OutPoint, Output, TransferError, Utxos};
 use crate::wire::{Error as WireError, Transaction, BLOCK_LIMIT, HEADER_SIZE};
 use std::collections::{BTreeMap, BTreeSet};
@@ -70,6 +71,34 @@ impl Mempool {
         Ok(())
     }
 
+    fn parent_coin(&self, point: &OutPoint, height: u64) -> Option<Coin> {
+        let parent = self.entries.get(&point.txid)?;
+        let output = *parent.outputs.get(point.index as usize)?;
+        Some(Coin {
+            output,
+            height,
+            coinbase: false,
+        })
+    }
+
+    /// Preview the next spend without reserving an input or admitting a transfer.
+    /// Неподтверждённый родитель и потомок могут войти в один блок.
+    pub fn spend_context(
+        &self,
+        chain: &Chain,
+        point: &OutPoint,
+    ) -> Result<Option<SpendContext>, Error> {
+        self.check_tip(chain)?;
+        if self.reserved.contains(point) {
+            return Err(Error::Conflict);
+        }
+        if let Some(context) = chain.spend_context(point) {
+            return Ok(Some(context));
+        }
+        let parent = self.parent_coin(point, chain.height() + 1);
+        Ok(parent.map(|coin| chain.context_for_coin(&coin)))
+    }
+
     pub fn admit(&mut self, chain: &Chain, bytes: &[u8]) -> Result<Txid, Error> {
         self.check_tip(chain)?;
         // Счётчик блока и минимальная coinbase занимают 4 и 58 байт.
@@ -99,16 +128,9 @@ impl Mempool {
         for point in &tx.inputs {
             if let Some(coin) = chain.utxos().get(point) {
                 available.insert(*point, *coin);
-            } else if let Some(parent) = self.entries.get(&point.txid) {
-                if let Some(&output) = parent.outputs.get(point.index as usize) {
-                    let coin = Coin {
-                        output,
-                        height,
-                        coinbase: false,
-                    };
-                    available.insert(*point, coin);
-                    parents.insert(point.txid);
-                }
+            } else if let Some(coin) = self.parent_coin(point, height) {
+                available.insert(*point, coin);
+                parents.insert(point.txid);
             }
         }
         for i in 0..tx.outputs.len() {

@@ -24,7 +24,7 @@ pub struct Locks {
     pub min_mtp: Option<u64>,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SpendContext {
     pub created_at: u64,
     pub coinbase: bool,

@@ -21,13 +21,14 @@
 - [x] [Черновой кодек условий / Draft condition codec](docs/POLICY_CODEC.md) и fuzz-тест / and fuzz test
 - [x] Прототип подписи условий всех входов и выходов / Draft signing of all input and output conditions
 - [x] Сверка подписей DRAFT1 с Python и OpenSSL, fuzz-тест подмены полей / DRAFT1 Python and OpenSSL vectors and field mutation fuzzing
+- [x] [Проверка контекста блокировок по истории Devnet / Devnet history lock previews](tests/policy_history.rs) — Chain, Mempool, MTP
 - [ ] Согласовать формат и подключение условий к UTXO, Chain и mempool / Review encoding and integrate with UTXO, Chain and mempool
 - [ ] Долговременное хранение и сетевой запуск / Persistent storage and network deployment
 - [ ] Интеграция, регрессия и ретест открытых дефектов / Integration, regression and defect retests
 
-[src/policy.rs](src/policy.rs) принимает ровно M подписей по возрастающим индексам из N отсортированных уникальных ключей. Высота и MTP предыдущей цепочки проверяются включительно, зрелость награды дополнительно. Это эксперимент. Вызывающий код передаёт сообщение и контекст. Формат v1 не изменён.
+[src/policy.rs](src/policy.rs) принимает ровно M подписей по возрастающим индексам из N отсортированных уникальных ключей. Высота и MTP предыдущей цепочки проверяются включительно, зрелость награды дополнительно. Это эксперимент. Контекст можно получить из Chain и Mempool для следующего блока. Формат v1 не изменён.
 
-The standalone experiment requires exactly M signatures in increasing index order over N sorted distinct keys. Spend height and previous-chain MTP are inclusive minima. Coinbase maturity applies independently. The caller supplies the message and context. No v1 encoding or activation changes.
+The standalone experiment requires exactly M signatures in increasing index order over N sorted distinct keys. Spend height and previous-chain MTP are inclusive minima. Coinbase maturity applies independently. Chain and Mempool expose the next-block context. No v1 encoding or activation changes.
 
 
 ## Этапы / Stages
@@ -41,7 +42,8 @@ The standalone experiment requires exactly M signatures in increasing index orde
 | 5 | HD-кошелёк, Bech32m, переводы, резервные копии, CLI, ПК, браузер и телефон | HD wallet, addresses, transfers, backups, CLI, desktop, web and mobile |
 | 6 | Соло-майнинг, пулы и награды | Solo mining, pools and rewards |
 | 7 | Обозреватель, API, мониторинг, документация, LIP и обсуждения | Explorer, API, monitoring, documentation, proposals and discussions |
-| 8 | Devnet, Testnet, нагрузка, независимый аудит, проверка экономики и Mainnet | Devnet, testnet, load testing, independent audit, economic review and mainnet |
+| 8 | Devnet, Testnet, нагрузка, независимый аудит и проверка экономики | Devnet, testnet, load testing, independent audit and economic review |
+| 9 | Запуск Mainnet и постепенная децентрализация | Mainnet launch and gradual decentralization |
 
 Открытые критические дефекты блокируют переход к следующему этапу. Награды Devnet существуют только в локальной памяти.
 
