@@ -43,3 +43,14 @@ msg    = "LOLCOIN/POLICY-SIGN/DRAFT1" || digest || input_index_u32
 Лимит тела подписываемых данных в этом эксперименте составляет 1 000 000 байт с предыдущими выходами. Проверка существования входов, баланса и двойной траты остаётся за вызывающим кодом. Формат транзакций Devnet v1 без изменений.
 
 The experimental signing body budget is 1,000,000 bytes including previous outputs. The caller must validate input existence, balance and double spending. Devnet v1 encoding remains unchanged.
+
+## Проверка DRAFT1 / DRAFT1 verification
+
+В Linux нужны Python 3 и OpenSSL 3. Python независимо формирует сообщения двух входов с разными порогами. Rust сравнивает оба сообщения побайтно, проверяет три подписи OpenSSL и отклоняет их после искажения. Отдельный тест проверяет размер тела на границе миллиона байт. Fuzz-цель подписывает исходное сообщение, меняет одно поле или порядок элементов и требует отказа при повторном использовании подписей. Проверяется только авторизация. Генерируемые суммы не обязаны образовывать допустимый баланс.
+
+Linux requires Python 3 and OpenSSL 3. Python independently constructs both input messages with different thresholds. Rust compares the bytes and verifies three OpenSSL signatures, then rejects corrupted proofs. A separate test checks the one-million-byte signing body boundary. The fuzz target signs the original message and requires rejection after one field or ordering change. It tests authorization only. Generated amounts need not balance.
+
+```sh
+cargo test --locked --test policy_signing
+cargo +nightly-2026-12-16 fuzz run policy_signing -- -max_total_time=30 -max_len=32
+```

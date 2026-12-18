@@ -82,3 +82,10 @@ path = "fuzz_targets/policy_codec.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "policy_signing"
+path = "fuzz_targets/policy_signing.rs"
+test = false
+doc = false
+bench = false

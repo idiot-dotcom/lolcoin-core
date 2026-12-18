@@ -152,3 +152,84 @@ fn rejects_empty_and_oversized_signing_data() {
         assert_eq!(error, Some(Error::TooLarge));
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn python_messages_and_openssl_proofs_match_both_inputs() {
+    let reference = std::process::Command::new("python3")
+        .arg("tests/policy_signing_vectors.py")
+        .output()
+        .unwrap();
+    let errors = String::from_utf8_lossy(&reference.stderr);
+    assert!(reference.status.success(), "{errors}");
+    let mut bytes = reference.stdout.as_slice();
+    let first = condition(2, 101, 6000, 3);
+    let second = condition(1, 1, 2, 3);
+    let receiver = condition(3, 258, u64::MAX, 3);
+    let mut spent = inputs(&first);
+    spent[1].previous = Output {
+        amount: 1 << 40,
+        condition: &second,
+    };
+    let mut paid = outputs(&first);
+    paid[0] = Output {
+        amount: (1 << 40) + 10,
+        condition: &receiver,
+    };
+    let tx = Signing::new(NET, &spent, &paid).unwrap();
+    let cases: [(u32, &[usize]); 2] = [(0, &[0, 2]), (1, &[1])];
+    for (input, indices) in cases {
+        let message = tx.message(input).unwrap();
+        let (expected, rest) = bytes.split_at(message.len());
+        assert_eq!(expected, message.as_slice());
+        bytes = rest;
+        let mut proofs = Vec::new();
+        for &index in indices {
+            let (raw, rest) = bytes.split_at(64);
+            let signature = raw.try_into().unwrap();
+            proofs.push(Proof { index, signature });
+            bytes = rest;
+        }
+        assert_eq!(tx.verify(input, CTX, &proofs), Ok(()));
+        proofs[0].signature[0] ^= 1;
+        assert_eq!(tx.verify(input, CTX, &proofs), INVALID);
+    }
+    assert!(bytes.is_empty());
+}
+
+#[test]
+fn signing_body_budget_is_inclusive_to_the_byte() {
+    let mut keys = Vec::new();
+    for seed in 1..=16 {
+        let key = SigningKey::from_bytes(&[seed; 32]);
+        keys.push(key.verifying_key().to_bytes());
+    }
+    keys.sort();
+    let make = |n| {
+        Condition::new(&Policy {
+            keys: &keys[..n],
+            threshold: 1,
+            locks: Locks::default(),
+        })
+        .unwrap()
+    };
+    let one = make(1);
+    let full = make(16);
+    let spent = inputs(&one);
+    // 107 байт на счётчики и один вход. Выход занимает 31 + 32*N байт.
+    let cases = [
+        (999_999, 1868, 1837, 15),
+        (1_000_000, 1867, 1838, 2),
+        (1_000_001, 1866, 1838, 4),
+    ];
+    for (size, count, large, n) in cases {
+        let middle = make(n);
+        let mut paid = vec![outputs(&one)[0]; count];
+        paid[..large].fill(outputs(&full)[0]);
+        paid[large] = outputs(&middle)[0];
+        let total = 107 + 63 * count + 480 * large + 32 * (n - 1);
+        assert_eq!(total, size);
+        let error = Signing::new(NET, &spent[..1], &paid).err();
+        assert_eq!(error, (size > 1_000_000).then_some(Error::TooLarge));
+    }
+}

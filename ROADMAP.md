@@ -5,7 +5,7 @@
 ## Текущие задачи / Current work
 
 - [x] Цепочка заголовков Devnet, SHA-256 PoW, ASERT, MTP / Devnet header chain and validation
-- [x] В ветке PR #11 подключены десять fuzz-целей и аудит двух Cargo.lock / Ten fuzz targets and two lockfile audits in PR #11
+- [x] В ветке PR #11 подключены одиннадцать fuzz-целей и аудит двух Cargo.lock / Eleven fuzz targets and two lockfile audits in PR #11
 - [x] В PR #11 проверяются подписи Ed25519, комиссии и откат пакета UTXO / Isolated signature, fee and batch rollback checks in PR #11
 - [ ] [TASK-001](https://github.com/idiot-dotcom/lolcoin-core/issues/17) — согласовать подписи / review signing rules
 - [ ] [TASK-002](https://github.com/idiot-dotcom/lolcoin-core/issues/20) — согласовать формат, txid, Merkle, Genesis и выпуск / approve encoding, txid, Merkle, genesis and issuance
@@ -20,6 +20,7 @@
 - [x] Linux CI с OpenSSL 3 проверяет все 8 комбинаций подписантов для каждого порога из трёх. Fuzz-цель policy сверяет блокировки и подписи с отдельной моделью. / Linux CI requires OpenSSL 3 for all signer subsets at each threshold. The policy fuzz target checks locks and proofs against a separate model.
 - [x] [Черновой кодек условий / Draft condition codec](docs/POLICY_CODEC.md) и fuzz-тест / and fuzz test
 - [x] Прототип подписи условий всех входов и выходов / Draft signing of all input and output conditions
+- [x] Сверка подписей DRAFT1 с Python и OpenSSL, fuzz-тест подмены полей / DRAFT1 Python and OpenSSL vectors and field mutation fuzzing
 - [ ] Согласовать формат и подключение условий к UTXO, Chain и mempool / Review encoding and integrate with UTXO, Chain and mempool
 - [ ] Долговременное хранение и сетевой запуск / Persistent storage and network deployment
 - [ ] Интеграция, регрессия и ретест открытых дефектов / Integration, regression and defect retests
