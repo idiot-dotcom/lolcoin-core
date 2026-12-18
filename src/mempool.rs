@@ -7,6 +7,8 @@ use crate::transfer::{Coin, OutPoint, Output, TransferError, Utxos};
 use crate::wire::{Error as WireError, Transaction, BLOCK_LIMIT, HEADER_SIZE};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod v2;
+
 type Txid = [u8; 32];
 
 #[derive(Debug, PartialEq, Eq)]
@@ -20,15 +22,15 @@ pub enum Error {
     Invalid(TransferError),
 }
 
-struct Entry {
+struct Entry<O> {
     bytes: Vec<u8>,
     fee: u128,
     parents: BTreeSet<Txid>,
-    outputs: Vec<Output>,
+    outputs: Vec<O>,
     inputs: Vec<OutPoint>,
 }
 
-impl Entry {
+impl<O> Entry<O> {
     // При лимите блока менее 10 000 входов. Произведение суммы на размер
     // помещается в u128 и позволяет сравнить ставки без округления.
     fn rate_cmp(&self, other: &Self) -> std::cmp::Ordering {
@@ -38,20 +40,17 @@ impl Entry {
     }
 }
 
-pub struct Mempool {
-    tip: [u8; 32],
+struct Queue<O> {
     limit: usize,
     used: usize,
-    entries: BTreeMap<Txid, Entry>,
+    entries: BTreeMap<Txid, Entry<O>>,
     reserved: BTreeSet<OutPoint>,
     order: Vec<Txid>,
 }
 
-impl Mempool {
-    /// Лимит относится к сериализованным байтам без накладных расходов индексов.
-    pub fn new(chain: &Chain, limit: usize) -> Self {
+impl<O> Queue<O> {
+    fn new(limit: usize) -> Self {
         Self {
-            tip: chain.tip().hash(),
             limit,
             used: 0,
             entries: BTreeMap::new(),
@@ -60,137 +59,17 @@ impl Mempool {
         }
     }
 
-    pub fn used_bytes(&self) -> usize {
-        self.used
-    }
-
-    fn check_tip(&self, chain: &Chain) -> Result<(), Error> {
-        if self.tip != chain.tip().hash() {
-            return Err(Error::StaleTip);
-        }
-        Ok(())
-    }
-
-    fn parent_coin(&self, point: &OutPoint, height: u64) -> Option<Coin> {
-        let parent = self.entries.get(&point.txid)?;
-        let output = *parent.outputs.get(point.index as usize)?;
-        Some(Coin {
-            output,
-            height,
-            coinbase: false,
-        })
-    }
-
-    /// Preview the next spend without reserving an input or admitting a transfer.
-    /// Неподтверждённый родитель и потомок могут войти в один блок.
-    pub fn spend_context(
-        &self,
-        chain: &Chain,
-        point: &OutPoint,
-    ) -> Result<Option<SpendContext>, Error> {
-        self.check_tip(chain)?;
-        if self.reserved.contains(point) {
-            return Err(Error::Conflict);
-        }
-        if let Some(context) = chain.spend_context(point) {
-            return Ok(Some(context));
-        }
-        let parent = self.parent_coin(point, chain.height() + 1);
-        Ok(parent.map(|coin| chain.context_for_coin(&coin)))
-    }
-
-    pub fn admit(&mut self, chain: &Chain, bytes: &[u8]) -> Result<Txid, Error> {
-        self.check_tip(chain)?;
-        // Счётчик блока и минимальная coinbase занимают 4 и 58 байт.
-        if bytes.len() > BLOCK_LIMIT - HEADER_SIZE - 4 - 58 {
-            return Err(Error::Wire(WireError::Size));
-        }
-        if bytes.len() > self.limit {
-            return Err(Error::Full);
-        }
-        let decoded = Transaction::decode(bytes).map_err(Error::Wire)?;
-        let Transaction::Regular(tx, signatures) = decoded else {
-            return Err(Error::Coinbase);
-        };
-        let network = chain.network_id();
-        let txid = tx.txid(network).map_err(Error::Invalid)?;
-        if self.entries.contains_key(&txid) {
-            return Err(Error::Duplicate);
-        }
-        if tx.inputs.iter().any(|p| self.reserved.contains(p)) {
-            return Err(Error::Conflict);
-        }
-        // Собираем только нужные выходы. Проверяем совпадения новых ссылок
-        // с цепочкой до вызова общего валидатора на этом частичном снимке.
-        let height = chain.height() + 1;
-        let mut available = Utxos::new();
-        let mut parents = BTreeSet::new();
-        for point in &tx.inputs {
-            if let Some(coin) = chain.utxos().get(point) {
-                available.insert(*point, *coin);
-            } else if let Some(coin) = self.parent_coin(point, height) {
-                available.insert(*point, coin);
-                parents.insert(point.txid);
-            }
-        }
-        for i in 0..tx.outputs.len() {
-            let point = OutPoint {
-                txid,
-                index: i as u32,
-            };
-            if chain.utxos().contains_key(&point) {
-                return Err(Error::Invalid(TransferError::Collision));
-            }
-        }
-        let (_, fee) = tx
-            .validate(network, height, &signatures, &available)
-            .map_err(Error::Invalid)?;
-        let entry = Entry {
-            bytes: bytes.to_vec(),
-            fee,
-            parents,
-            outputs: tx.outputs,
-            inputs: tx.inputs,
-        };
+    fn insert(&mut self, txid: Txid, entry: Entry<O>) -> Result<Txid, Error> {
         let free = self.limit - self.used;
-        if bytes.len() > free {
-            let victims = self.eviction_plan(&entry, bytes.len() - free)?;
+        if entry.bytes.len() > free {
+            let victims = self.eviction_plan(&entry, entry.bytes.len() - free)?;
             self.remove_entries(&victims);
         }
         self.order.push(txid);
         self.reserved.extend(entry.inputs.iter().copied());
+        self.used += entry.bytes.len();
         self.entries.insert(txid, entry);
-        self.used += bytes.len();
         Ok(txid)
-    }
-
-    /// Бюджет задаётся после вычета заголовка, счётчика и фактической coinbase.
-    pub fn select(&self, chain: &Chain, budget: usize) -> Result<Vec<&[u8]>, Error> {
-        self.check_tip(chain)?;
-        let budget = budget.min(BLOCK_LIMIT - HEADER_SIZE - 4 - 58);
-        let ids = self.prioritized(budget);
-        Ok(ids
-            .iter()
-            .map(|id| self.entries[id].bytes.as_slice())
-            .collect())
-    }
-
-    /// Разовая очистка до заданного объёма без изменения лимита приёма.
-    /// Сохраняем зависимости и освобождаем входы удалённых переводов.
-    pub fn trim_to(&mut self, chain: &Chain, budget: usize) -> Result<Vec<Txid>, Error> {
-        self.check_tip(chain)?;
-        if self.used <= budget {
-            return Ok(Vec::new());
-        }
-        let keep: BTreeSet<_> = self.prioritized(budget).into_iter().collect();
-        let removed: Vec<_> = self
-            .order
-            .iter()
-            .copied()
-            .filter(|id| !keep.contains(id))
-            .collect();
-        self.remove_entries(&removed);
-        Ok(removed)
     }
 
     fn remove_entries(&mut self, ids: &[Txid]) {
@@ -206,7 +85,7 @@ impl Mempool {
 
     // План строится без изменения очереди. Родители нового перевода также
     // имеют потомка, поэтому их и всех их предков нельзя удалить.
-    fn eviction_plan(&self, incoming: &Entry, mut needed: usize) -> Result<Vec<Txid>, Error> {
+    fn eviction_plan(&self, incoming: &Entry<O>, mut needed: usize) -> Result<Vec<Txid>, Error> {
         let entries = self.ranked();
         let mut ranks = BTreeMap::new();
         for (rank, &(id, _)) in entries.iter().enumerate() {
@@ -246,7 +125,7 @@ impl Mempool {
         Err(Error::Full)
     }
 
-    fn ranked(&self) -> Vec<(&Txid, &Entry)> {
+    fn ranked(&self) -> Vec<(&Txid, &Entry<O>)> {
         let mut entries: Vec<_> = self.entries.iter().collect();
         entries.sort_unstable_by(|(id_a, a), (id_b, b)| {
             let by_rate = b.rate_cmp(a);
@@ -291,14 +170,154 @@ impl Mempool {
         }
         selected
     }
+}
+
+pub struct Mempool {
+    tip: [u8; 32],
+    queue: Queue<Output>,
+}
+
+impl Mempool {
+    /// Лимит относится к сериализованным байтам без накладных расходов индексов.
+    pub fn new(chain: &Chain, limit: usize) -> Self {
+        Self {
+            tip: chain.tip().hash(),
+            queue: Queue::new(limit),
+        }
+    }
+
+    pub fn used_bytes(&self) -> usize {
+        self.queue.used
+    }
+
+    fn check_tip(&self, chain: &Chain) -> Result<(), Error> {
+        if self.tip != chain.tip().hash() {
+            return Err(Error::StaleTip);
+        }
+        Ok(())
+    }
+
+    fn parent_coin(&self, point: &OutPoint, height: u64) -> Option<Coin> {
+        let parent = self.queue.entries.get(&point.txid)?;
+        let output = *parent.outputs.get(point.index as usize)?;
+        Some(Coin {
+            output,
+            height,
+            coinbase: false,
+        })
+    }
+
+    /// Preview the next spend without reserving an input or admitting a transfer.
+    /// Неподтверждённый родитель и потомок могут войти в один блок.
+    pub fn spend_context(
+        &self,
+        chain: &Chain,
+        point: &OutPoint,
+    ) -> Result<Option<SpendContext>, Error> {
+        self.check_tip(chain)?;
+        if self.queue.reserved.contains(point) {
+            return Err(Error::Conflict);
+        }
+        if let Some(context) = chain.spend_context(point) {
+            return Ok(Some(context));
+        }
+        let parent = self.parent_coin(point, chain.height() + 1);
+        Ok(parent.map(|coin| chain.context_for_coin(&coin)))
+    }
+
+    pub fn admit(&mut self, chain: &Chain, bytes: &[u8]) -> Result<Txid, Error> {
+        self.check_tip(chain)?;
+        // Счётчик блока и минимальная coinbase занимают 4 и 58 байт.
+        if bytes.len() > BLOCK_LIMIT - HEADER_SIZE - 4 - 58 {
+            return Err(Error::Wire(WireError::Size));
+        }
+        if bytes.len() > self.queue.limit {
+            return Err(Error::Full);
+        }
+        let decoded = Transaction::decode(bytes).map_err(Error::Wire)?;
+        let Transaction::Regular(tx, signatures) = decoded else {
+            return Err(Error::Coinbase);
+        };
+        let network = chain.network_id();
+        let txid = tx.txid(network).map_err(Error::Invalid)?;
+        if self.queue.entries.contains_key(&txid) {
+            return Err(Error::Duplicate);
+        }
+        if tx.inputs.iter().any(|p| self.queue.reserved.contains(p)) {
+            return Err(Error::Conflict);
+        }
+        // Собираем только нужные выходы. Проверяем совпадения новых ссылок
+        // с цепочкой до вызова общего валидатора на этом частичном снимке.
+        let height = chain.height() + 1;
+        let mut available = Utxos::new();
+        let mut parents = BTreeSet::new();
+        for point in &tx.inputs {
+            if let Some(coin) = chain.utxos().get(point) {
+                available.insert(*point, *coin);
+            } else if let Some(coin) = self.parent_coin(point, height) {
+                available.insert(*point, coin);
+                parents.insert(point.txid);
+            }
+        }
+        for i in 0..tx.outputs.len() {
+            let point = OutPoint {
+                txid,
+                index: i as u32,
+            };
+            if chain.utxos().contains_key(&point) {
+                return Err(Error::Invalid(TransferError::Collision));
+            }
+        }
+        let (_, fee) = tx
+            .validate(network, height, &signatures, &available)
+            .map_err(Error::Invalid)?;
+        let entry = Entry {
+            bytes: bytes.to_vec(),
+            fee,
+            parents,
+            outputs: tx.outputs,
+            inputs: tx.inputs,
+        };
+        self.queue.insert(txid, entry)
+    }
+
+    /// Бюджет задаётся после вычета заголовка, счётчика и фактической coinbase.
+    pub fn select(&self, chain: &Chain, budget: usize) -> Result<Vec<&[u8]>, Error> {
+        self.check_tip(chain)?;
+        let budget = budget.min(BLOCK_LIMIT - HEADER_SIZE - 4 - 58);
+        let ids = self.queue.prioritized(budget);
+        Ok(ids
+            .iter()
+            .map(|id| self.queue.entries[id].bytes.as_slice())
+            .collect())
+    }
+
+    /// Разовая очистка до заданного объёма без изменения лимита приёма.
+    /// Сохраняем зависимости и освобождаем входы удалённых переводов.
+    pub fn trim_to(&mut self, chain: &Chain, budget: usize) -> Result<Vec<Txid>, Error> {
+        self.check_tip(chain)?;
+        if self.queue.used <= budget {
+            return Ok(Vec::new());
+        }
+        let keep: BTreeSet<_> = self.queue.prioritized(budget).into_iter().collect();
+        let removed: Vec<_> = self
+            .queue
+            .order
+            .iter()
+            .copied()
+            .filter(|id| !keep.contains(id))
+            .collect();
+        self.queue.remove_entries(&removed);
+        Ok(removed)
+    }
 
     /// После смены вершины заново проверяем переводы и возвращаем причины удаления.
     pub fn refresh(&mut self, chain: &Chain) -> Vec<(Txid, Error)> {
-        let mut next = Self::new(chain, self.limit);
+        let mut next = Self::new(chain, self.queue.limit);
         let mut removed = Vec::new();
         // Порядок поступления сохраняет зависимости независимо от порядка txid.
-        for &id in &self.order {
-            let entry = &self.entries[&id];
+        for &id in &self.queue.order {
+            let entry = &self.queue.entries[&id];
             if let Err(error) = next.admit(chain, &entry.bytes) {
                 removed.push((id, error));
             }

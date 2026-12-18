@@ -2,6 +2,7 @@
 
 use ed25519_dalek::{Signer, SigningKey};
 use libfuzzer_sys::fuzz_target;
+use lolcoin_core::mempool::v2::{Error as PoolError, Mempool};
 use lolcoin_core::policy::{Error as PolicyError, Locks, Policy, Proof};
 use lolcoin_core::policy_codec::Condition;
 use lolcoin_core::policy_signing::{Error as SignError, Input as Source, Output as Pay, Signing};
@@ -66,6 +67,19 @@ fuzz_target!(|data: &[u8]| {
         Ok(total - u128::from(amount))
     };
     assert_eq!(view.validate(&[&valid]), baseline);
+    let mut pool = Mempool::new(
+        Snapshot { network: NET, height: 101, previous_mtp: 6000, coins: &coins },
+        valid.len(),
+    );
+    assert_eq!(pool.admit(&valid).is_ok(), baseline.is_ok());
+    if baseline.is_ok() {
+        assert_eq!(pool.select(valid.len()), vec![valid.as_slice()]);
+        assert!(pool.select(valid.len() - 1).is_empty());
+        assert_eq!(pool.admit(&valid), Err(PoolError::Duplicate));
+        assert_eq!(view.validate(&pool.select(valid.len())), baseline);
+    } else {
+        assert_eq!(pool.used_bytes(), 0);
+    }
     if mode == 0 {
         return;
     }

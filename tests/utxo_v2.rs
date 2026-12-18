@@ -1,4 +1,5 @@
 use ed25519_dalek::{Signer, SigningKey};
+use lolcoin_core::mempool::v2::{Error as PoolError, Mempool};
 use lolcoin_core::policy::{Error as PolicyError, Locks, Policy, Proof};
 use lolcoin_core::policy_codec::Condition;
 use lolcoin_core::policy_signing::{Error as SignError, Input as Source, Output as Pay, Signing};
@@ -314,4 +315,123 @@ fn output_collision_does_not_overwrite_an_existing_coin() {
     assert_eq!(set.len(), 2);
     assert_eq!(set[&point(0)].output.amount, 50);
     assert_eq!(set[&conflict].output.amount, 99);
+}
+
+fn family(set: &Utxos) -> (Vec<u8>, Vec<u8>, Utxos) {
+    let tx = signed(set, &[0], &[49]);
+    let link = OutPoint {
+        txid: tx.txid(NET).unwrap(),
+        index: 0,
+    };
+    let parent = tx.encode().unwrap();
+    let mut after = coins(&[50, 50]);
+    apply(&mut after, &[&parent]).unwrap();
+    let child = spend(&after, &[link], &[30], [1, 2]);
+    (parent, child.encode().unwrap(), after)
+}
+
+#[test]
+fn pool_selects_parents_before_children_and_matches_apply() {
+    let set = coins(&[50, 50]);
+    let (parent, child, _) = family(&set);
+    let mut pool = Mempool::new(snapshot(&set), 4096);
+    let missing = PoolError::Invalid(Error::Missing);
+    assert_eq!(pool.admit(&child), Err(missing));
+    assert_eq!(pool.used_bytes(), 0);
+    pool.admit(&parent).unwrap();
+    pool.admit(&child).unwrap();
+    let size = parent.len() + child.len();
+    assert!(pool.select(parent.len() - 1).is_empty());
+    assert_eq!(pool.select(size - 1), vec![parent.as_slice()]);
+    let selected = pool.select(size);
+    assert_eq!(selected, vec![parent.as_slice(), child.as_slice()]);
+    assert_eq!(snapshot(&set).validate(&selected), Ok(20));
+    let mut target = coins(&[50, 50]);
+    assert_eq!(apply(&mut target, &selected), Ok(20));
+    assert_eq!(target.len(), 2);
+}
+
+#[test]
+fn pool_rejects_conflicts_and_alternate_signers_without_mutation() {
+    let set = coins(&[50, 50]);
+    let mut pool = Mempool::new(snapshot(&set), 4096);
+    let first = signed(&set, &[0], &[49]).encode().unwrap();
+    let other = spend(&set, &[point(0)], &[49], [1, 2]);
+    let duplicate = other.encode().unwrap();
+    let conflict = signed(&set, &[0], &[1]).encode().unwrap();
+    pool.admit(&first).unwrap();
+    assert_eq!(pool.admit(&duplicate), Err(PoolError::Duplicate));
+    assert_eq!(pool.admit(&conflict), Err(PoolError::Conflict));
+    let mut bad = signed(&set, &[1], &[2]);
+    bad.inputs[0].proofs[0].signature[0] ^= 1;
+    let result = pool.admit(&bad.encode().unwrap());
+    let invalid = SignError::Policy(PolicyError::InvalidSignature);
+    assert_eq!(result, Err(PoolError::Invalid(Error::Signing(invalid))));
+    assert_eq!(pool.used_bytes(), first.len());
+    assert_eq!(pool.select(4096), vec![first.as_slice()]);
+    let valid = signed(&set, &[1], &[2]).encode().unwrap();
+    pool.admit(&valid).unwrap();
+    let order = vec![valid.as_slice(), first.as_slice()];
+    assert_eq!(pool.select(4096), order);
+}
+
+#[test]
+fn pool_eviction_protects_the_incoming_parent() {
+    let set = coins(&[50, 50]);
+    let (parent, child, _) = family(&set);
+    let rival = signed(&set, &[1], &[48]).encode().unwrap();
+    let size = parent.len() + rival.len();
+    let mut pool = Mempool::new(snapshot(&set), size);
+    pool.admit(&parent).unwrap();
+    pool.admit(&rival).unwrap();
+    pool.admit(&child).unwrap();
+    assert_eq!(pool.admit(&rival), Err(PoolError::Full));
+    let order = vec![parent.as_slice(), child.as_slice()];
+    assert_eq!(pool.select(size), order);
+    let mut single = Mempool::new(snapshot(&set), parent.len());
+    single.admit(&parent).unwrap();
+    assert_eq!(single.admit(&child), Err(PoolError::Full));
+    assert_eq!(single.select(size), vec![parent.as_slice()]);
+}
+
+#[test]
+fn pool_refresh_keeps_child_after_parent_confirmation() {
+    let set = coins(&[50, 50]);
+    let (parent, child, after) = family(&set);
+    let mut pool = Mempool::new(snapshot(&set), 4096);
+    let id = pool.admit(&parent).unwrap();
+    pool.admit(&child).unwrap();
+    let mut next = snapshot(&after);
+    next.height = 102;
+    let removed = pool.refresh(next).unwrap();
+    assert_eq!(removed, vec![(id, PoolError::Invalid(Error::Missing))]);
+    assert_eq!(pool.select(4096), vec![child.as_slice()]);
+    assert_eq!(pool.used_bytes(), child.len());
+    let mut next = snapshot(&after);
+    next.height = 102;
+    assert_eq!(next.validate(&pool.select(4096)), Ok(19));
+}
+
+#[test]
+fn pool_refresh_rechecks_mtp_and_rejects_network_changes() {
+    let set = coins(&[50, 50]);
+    let (parent, child, _) = family(&set);
+    let mut pool = Mempool::new(snapshot(&set), 4096);
+    let a = pool.admit(&parent).unwrap();
+    let b = pool.admit(&child).unwrap();
+    let mut foreign = snapshot(&set);
+    foreign.network[0] ^= 1;
+    assert_eq!(pool.refresh(foreign), Err(PoolError::Network));
+    assert_eq!(pool.used_bytes(), parent.len() + child.len());
+    let mut earlier = snapshot(&set);
+    earlier.previous_mtp = 5999;
+    let removed = pool.refresh(earlier).unwrap();
+    let lock = SignError::Policy(PolicyError::TimeLocked);
+    let locked = PoolError::Invalid(Error::Signing(lock));
+    let missing = PoolError::Invalid(Error::Missing);
+    assert_eq!(removed, vec![(a, locked), (b, missing)]);
+    assert_eq!(pool.used_bytes(), 0);
+    assert!(pool.select(4096).is_empty());
+    pool.refresh(snapshot(&set)).unwrap();
+    pool.admit(&parent).unwrap();
 }

@@ -57,3 +57,13 @@ apply_batch принимает те же данные, что и предвар�
 The ASCII tag has no terminator. The body spans the version through the final output, excluding proof groups and counts. Merkle tests use full signed bytes. No v1 block rules change.
 
 apply_batch takes a mutable v2 UTXO set. Parents precede children. New outputs use the supplied height and are not coinbase. All signatures, fees and collisions are checked before committing. Errors preserve the original set. Intermediate outputs spent within the batch never reach the final state. Atomicity is in memory only.
+
+## Очередь v2 / V2 mempool
+
+mempool::v2::Mempool работает с неизменяемым снимком UTXO v2. После изменения вершины вызывающий код должен предоставить новый снимок той же сети через refresh до дальнейшего использования. Если исходный набор нужно изменить на месте, сначала освободите заимствование. Автоматической подписки на Chain нет.
+
+Родитель поступает первым. Очередь проверяет условия и подписи до резервирования входов. Конфликт входов или повтор txid отклоняется. Для выбора и вытеснения обе версии используют одинаковую комиссию за байт и порядок зависимостей. Бюджет select относится к переводам после вычета накладных расходов блока вызывающим кодом. Перед применением требуется повторная проверка пакета. После подтверждения родителя его потомок может остаться в очереди. Отчёт refresh содержит причину отказа при повторном приёме, статус подтверждения проверяется отдельно.
+
+mempool::v2::Mempool borrows an immutable v2 UTXO snapshot. Call refresh with a fresh snapshot of the same network after a tip change before using the pool again. Release the borrow before mutating the source set in place. There is no automatic Chain subscription.
+
+Submit parents first. Admission checks conditions and proofs before reserving inputs. Conflicts and duplicate txids are rejected. Both pool versions share fee-rate ordering and dependency-aware eviction. The caller deducts block overhead from the selection budget and revalidates the selected batch before application. A child can survive parent confirmation. Refresh reports readmission failures, not confirmation status.

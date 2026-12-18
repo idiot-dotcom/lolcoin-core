@@ -107,7 +107,7 @@ impl Snapshot<'_> {
         let mut changes = Changes::default();
         for bytes in batch {
             let tx = Transaction::decode(bytes).map_err(Error::Wire)?;
-            let fee = self.check(&tx, &mut changes)?;
+            let fee = self.check(&tx, &mut changes.spent, |p| changes.created.get(p))?;
             changes.fees = changes.fees.checked_add(fee).ok_or(Error::Overflow)?;
             let txid = tx.txid(self.network).map_err(Error::Wire)?;
             for (i, output) in tx.outputs.into_iter().enumerate() {
@@ -127,18 +127,22 @@ impl Snapshot<'_> {
         Ok(changes)
     }
 
-    fn check(&self, tx: &Transaction, changes: &mut Changes) -> Result<u128, Error> {
+    // Блок и очередь используют одну проверку с разными источниками родителей.
+    pub(crate) fn check<'b>(
+        &'b self,
+        tx: &Transaction,
+        seen: &mut BTreeSet<OutPoint>,
+        pending: impl Fn(&OutPoint) -> Option<&'b Coin>,
+    ) -> Result<u128, Error> {
         let mut sources = Vec::with_capacity(tx.inputs.len());
         let mut contexts = Vec::with_capacity(tx.inputs.len());
         let mut available = 0;
         for input in &tx.inputs {
             let point = input.point;
-            if !changes.spent.insert(point) {
+            if !seen.insert(point) {
                 return Err(Error::Duplicate);
             }
-            let coin = changes
-                .created
-                .get(&point)
+            let coin = pending(&point)
                 .or_else(|| self.coins.get(&point))
                 .ok_or(Error::Missing)?;
             available = add(available, coin.output.amount)?;
