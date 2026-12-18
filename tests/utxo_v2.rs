@@ -949,7 +949,11 @@ fn replay_in_fresh_process() {
         let mut restored = Chain::replay(input, expected, 6360).unwrap();
         let view = restored.snapshot();
         assert_eq!(view.coins.len(), 106);
-        let total: u128 = view.coins.values().map(|c| u128::from(c.output.amount)).sum();
+        let total: u128 = view
+            .coins
+            .values()
+            .map(|c| u128::from(c.output.amount))
+            .sum();
         assert_eq!(total, 106 * u128::from(BLOCK_SUBSIDY));
         extend(&mut restored, 107);
         assert_eq!(restored.checkpoint().height, 107);
