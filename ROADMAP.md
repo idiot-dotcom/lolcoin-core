@@ -25,7 +25,8 @@
 - [x] [Экспериментальный кодек переводов v2 / Experimental v2 transfer codec](docs/WIRE_V2.md) и fuzz-тест / and fuzz test
 - [x] [Проверка независимых переводов v2 по снимку UTXO / Validate independent v2 transfers against a UTXO snapshot](src/utxo_v2.rs)
 - [x] Fuzz-тест UTXO v2 с проверкой комиссий и повторной траты / v2 snapshot fuzzing for fees and double spending
-- [ ] Согласовать формат и подключение условий к UTXO, Chain и mempool / Review encoding and integrate with UTXO, Chain and mempool
+- [x] Экспериментальные txid v2 и атомарное применение зависимых переводов / Draft v2 txids and atomic application of ordered transfers
+- [ ] Согласовать активацию и подключение к Chain и mempool / Review activation and integrate with Chain and mempool
 - [ ] Долговременное хранение и сетевой запуск / Persistent storage and network deployment
 - [ ] Интеграция, регрессия и ретест открытых дефектов / Integration, regression and defect retests
 

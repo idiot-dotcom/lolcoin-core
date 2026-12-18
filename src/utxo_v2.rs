@@ -1,5 +1,4 @@
-//! Experimental validation against a fixed v2 UTXO snapshot.
-//! Новые выходы не публикуются до согласования идентификатора перевода.
+//! Experimental ordered v2 batches. Not activated in Devnet v1.
 
 use crate::policy::SpendContext;
 use crate::policy_signing::{self, Input, Signing};
@@ -22,6 +21,7 @@ pub enum Error {
     TooLarge,
     Wire(wire_v2::Error),
     Duplicate,
+    Collision,
     Missing,
     InvalidAmount,
     Overflow,
@@ -50,10 +50,48 @@ fn signing_output(output: &Output) -> policy_signing::Output<'_> {
     }
 }
 
+#[derive(Default)]
+struct Changes {
+    spent: BTreeSet<OutPoint>,
+    created: Utxos,
+    fees: u128,
+}
+
+/// Apply an ordered batch only after every transfer succeeds.
+/// До завершения проверок исходные монеты не меняются.
+pub fn apply_batch(
+    coins: &mut Utxos,
+    network: [u8; 32],
+    height: u64,
+    previous_mtp: u64,
+    batch: &[&[u8]],
+) -> Result<u128, Error> {
+    let changes = Snapshot {
+        network,
+        height,
+        previous_mtp,
+        coins,
+    }
+    .prepare(batch)?;
+    for point in &changes.spent {
+        coins.remove(point);
+    }
+    for (point, coin) in changes.created {
+        // Потомок мог уже потратить выход родителя в этом же пакете.
+        if !changes.spent.contains(&point) {
+            coins.insert(point, coin);
+        }
+    }
+    Ok(changes.fees)
+}
+
 impl Snapshot<'_> {
-    /// Validate a non-empty batch of independent transfers and return total fees.
-    /// Ссылки на выходы других переводов пакета пока не поддерживаются.
+    /// Preview an ordered batch without changing the supplied UTXOs.
     pub fn validate(&self, batch: &[&[u8]]) -> Result<u128, Error> {
+        Ok(self.prepare(batch)?.fees)
+    }
+
+    fn prepare(&self, batch: &[&[u8]]) -> Result<Changes, Error> {
         if batch.is_empty() {
             return Err(Error::Empty);
         }
@@ -66,27 +104,43 @@ impl Snapshot<'_> {
             remaining = remaining.checked_sub(bytes.len()).ok_or(Error::TooLarge)?;
         }
 
-        // Резервирование ограничено этим вызовом. При отказе оно исчезает целиком.
-        let mut seen = BTreeSet::new();
-        let mut fees = 0u128;
+        let mut changes = Changes::default();
         for bytes in batch {
             let tx = Transaction::decode(bytes).map_err(Error::Wire)?;
-            let fee = self.check(&tx, &mut seen)?;
-            fees = fees.checked_add(fee).ok_or(Error::Overflow)?;
+            let fee = self.check(&tx, &mut changes)?;
+            changes.fees = changes.fees.checked_add(fee).ok_or(Error::Overflow)?;
+            let txid = tx.txid(self.network).map_err(Error::Wire)?;
+            for (i, output) in tx.outputs.into_iter().enumerate() {
+                let index = u32::try_from(i).map_err(|_| Error::TooLarge)?;
+                let point = OutPoint { txid, index };
+                if self.coins.contains_key(&point) || changes.created.contains_key(&point) {
+                    return Err(Error::Collision);
+                }
+                let coin = Coin {
+                    output,
+                    height: self.height,
+                    coinbase: false,
+                };
+                changes.created.insert(point, coin);
+            }
         }
-        Ok(fees)
+        Ok(changes)
     }
 
-    fn check(&self, tx: &Transaction, seen: &mut BTreeSet<OutPoint>) -> Result<u128, Error> {
+    fn check(&self, tx: &Transaction, changes: &mut Changes) -> Result<u128, Error> {
         let mut sources = Vec::with_capacity(tx.inputs.len());
         let mut contexts = Vec::with_capacity(tx.inputs.len());
         let mut available = 0;
         for input in &tx.inputs {
             let point = input.point;
-            if !seen.insert(point) {
+            if !changes.spent.insert(point) {
                 return Err(Error::Duplicate);
             }
-            let coin = self.coins.get(&point).ok_or(Error::Missing)?;
+            let coin = changes
+                .created
+                .get(&point)
+                .or_else(|| self.coins.get(&point))
+                .ok_or(Error::Missing)?;
             available = add(available, coin.output.amount)?;
             sources.push(Input {
                 point,

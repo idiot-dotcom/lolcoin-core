@@ -5,6 +5,7 @@ use crate::policy::Proof;
 use crate::policy_codec::{Condition, MAX_KEYS};
 use crate::transfer::OutPoint;
 use crate::wire::BLOCK_LIMIT;
+use sha2::{Digest, Sha256};
 
 const VERSION: u32 = 2;
 const REGULAR: u8 = 0;
@@ -128,8 +129,16 @@ impl Transaction {
         Ok(Self { inputs, outputs })
     }
 
-    /// Encode points, outputs and one ordered proof group per input.
-    pub fn encode(&self) -> Result<Vec<u8>, Error> {
+    /// Experimental ID independent of the chosen signers.
+    pub fn txid(&self, network: [u8; 32]) -> Result<[u8; 32], Error> {
+        let mut hash = Sha256::new();
+        hash.update(b"LOLCOIN/TX-BODY/V2");
+        hash.update(network);
+        hash.update(self.body()?);
+        Ok(hash.finalize().into())
+    }
+
+    fn body(&self) -> Result<Vec<u8>, Error> {
         let n = self.inputs.len();
         let m = self.outputs.len();
         if n == 0 || m == 0 {
@@ -138,11 +147,8 @@ impl Transaction {
         if n > BLOCK_LIMIT / MIN_INPUT || m > BLOCK_LIMIT / MIN_OUTPUT {
             return Err(Error::Size);
         }
-        let mut size = HEADER + n * POINT;
-        for input in &self.inputs {
-            check_proofs(&input.proofs)?;
-            size += 1 + PROOF * input.proofs.len();
-        }
+        // Учитываем минимум одну подпись на вход даже до подписания.
+        let mut size = HEADER + n * MIN_INPUT;
         if size + m * MIN_OUTPUT > BLOCK_LIMIT {
             return Err(Error::Size);
         }
@@ -164,7 +170,17 @@ impl Transaction {
             bytes.extend((condition.len() as u32).to_be_bytes());
             bytes.extend(condition);
         }
+        Ok(bytes)
+    }
+
+    /// Encode points, outputs and one ordered proof group per input.
+    pub fn encode(&self) -> Result<Vec<u8>, Error> {
+        let mut bytes = self.body()?;
         for input in &self.inputs {
+            check_proofs(&input.proofs)?;
+            if bytes.len() + 1 + PROOF * input.proofs.len() > BLOCK_LIMIT {
+                return Err(Error::Size);
+            }
             bytes.push(input.proofs.len() as u8);
             for proof in &input.proofs {
                 bytes.push(proof.index as u8);

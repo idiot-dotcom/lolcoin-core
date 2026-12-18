@@ -3,7 +3,7 @@ use lolcoin_core::policy::{Error as PolicyError, Locks, Policy, Proof};
 use lolcoin_core::policy_codec::Condition;
 use lolcoin_core::policy_signing::{Error as SignError, Input as Source, Output as Pay, Signing};
 use lolcoin_core::transfer::OutPoint;
-use lolcoin_core::utxo_v2::{Coin, Error, Snapshot, Utxos};
+use lolcoin_core::utxo_v2::{apply_batch, Coin, Error, Snapshot, Utxos};
 use lolcoin_core::wire::BLOCK_LIMIT;
 use lolcoin_core::wire_v2::{self, Input, Output, Transaction};
 
@@ -67,10 +67,14 @@ fn pay(out: &Output) -> Pay<'_> {
 }
 
 fn signed(coins: &Utxos, indices: &[u32], amounts: &[u64]) -> Transaction {
+    let points: Vec<_> = indices.iter().copied().map(point).collect();
+    spend(coins, &points, amounts, [0, 2])
+}
+
+fn spend(set: &Utxos, points: &[OutPoint], amounts: &[u64], quorum: [usize; 2]) -> Transaction {
     let mut sources = Vec::new();
-    for &index in indices {
-        let point = point(index);
-        let previous = pay(&coins[&point].output);
+    for &point in points {
+        let previous = pay(&set[&point].output);
         sources.push(Source { point, previous });
     }
     let outputs: Vec<_> = amounts.iter().copied().map(output).collect();
@@ -81,7 +85,7 @@ fn signed(coins: &Utxos, indices: &[u32], amounts: &[u64]) -> Transaction {
     for (i, source) in sources.iter().enumerate() {
         let message = signing.message(i as u32).unwrap();
         let mut proofs = Vec::new();
-        for index in [0, 2] {
+        for index in quorum {
             let signature = keys[index].sign(&message).to_bytes();
             proofs.push(Proof { index, signature });
         }
@@ -205,4 +209,109 @@ fn validates_a_batch_of_independently_signed_transfers() {
     }
     let batch: Vec<_> = bytes.iter().map(Vec::as_slice).collect();
     assert_eq!(snapshot(&set).validate(&batch), Ok(256));
+}
+
+fn apply(set: &mut Utxos, batch: &[&[u8]]) -> Result<u128, Error> {
+    apply_batch(set, NET, 101, 6000, batch)
+}
+
+#[test]
+fn txid_ignores_quorum_but_full_merkle_root_commits_to_proofs() {
+    use lolcoin_core::wire::merkle_root;
+    use sha2::{Digest, Sha256};
+
+    let set = coins(&[50]);
+    let mut a = signed(&set, &[0], &[48]);
+    let b = spend(&set, &[point(0)], &[48], [1, 2]);
+    let x = a.encode().unwrap();
+    let y = b.encode().unwrap();
+    assert_eq!(snapshot(&set).validate(&[&x]), Ok(2));
+    assert_eq!(snapshot(&set).validate(&[&y]), Ok(2));
+    let id = a.txid(NET).unwrap();
+    assert_eq!(id, b.txid(NET).unwrap());
+    assert_ne!(id, a.txid([8; 32]).unwrap());
+    let root = merkle_root(NET, &[&x]).unwrap();
+    assert_ne!(root, merkle_root(NET, &[&y]).unwrap());
+
+    // Один вход с двумя подписями занимает в конце 1 + 2 * 65 байт.
+    let mut hash = Sha256::new();
+    hash.update(b"LOLCOIN/TX-BODY/V2");
+    hash.update(NET);
+    hash.update(&x[..x.len() - 131]);
+    let expected: [u8; 32] = hash.finalize().into();
+    assert_eq!(id, expected);
+    a.inputs[0].proofs.clear();
+    assert_eq!(a.txid(NET).unwrap(), id);
+    a.outputs[0].amount -= 1;
+    assert_ne!(a.txid(NET).unwrap(), id);
+}
+
+#[test]
+fn applying_a_transfer_persists_the_spend_and_preserves_change() {
+    let mut set = coins(&[50, 10]);
+    let tx = signed(&set, &[0], &[30, 19]);
+    let bytes = tx.encode().unwrap();
+    let txid = tx.txid(NET).unwrap();
+    assert_eq!(apply(&mut set, &[&bytes]), Ok(1));
+    assert!(!set.contains_key(&point(0)));
+    assert_eq!(set[&point(1)].output.amount, 10);
+    for (index, amount) in [(0, 30), (1, 19)] {
+        let coin = &set[&OutPoint { txid, index }];
+        assert_eq!(coin.height, 101);
+        assert!(!coin.coinbase);
+        assert_eq!(coin.output.amount, amount);
+        let expected = tx.outputs[index as usize].condition.encode();
+        assert_eq!(coin.output.condition.encode(), expected);
+    }
+    assert_eq!(apply(&mut set, &[&bytes]), Err(Error::Missing));
+    assert_eq!(set.len(), 3);
+}
+
+#[test]
+fn ordered_batch_removes_intermediate_outputs_and_rolls_back_on_error() {
+    let mut set = coins(&[50]);
+    let parent = signed(&set, &[0], &[49]);
+    let txid = parent.txid(NET).unwrap();
+    let link = OutPoint { txid, index: 0 };
+    let first = parent.encode().unwrap();
+    let mut staged = coins(&[50]);
+    apply(&mut staged, &[&first]).unwrap();
+    let mut child = spend(&staged, &[link], &[47], [1, 2]);
+    let last = OutPoint {
+        txid: child.txid(NET).unwrap(),
+        index: 0,
+    };
+    let second = child.encode().unwrap();
+    child.inputs[0].proofs[1].signature[0] ^= 1;
+    let bad = child.encode().unwrap();
+    let failure = denied(PolicyError::InvalidSignature);
+    assert_eq!(apply(&mut set, &[&first, &bad]), failure);
+    let reversed = apply(&mut set, &[&second, &first]);
+    assert_eq!(reversed, Err(Error::Missing));
+    let duplicate = apply(&mut set, &[&first, &second, &second]);
+    assert_eq!(duplicate, Err(Error::Duplicate));
+    assert_eq!(set.len(), 1);
+    assert_eq!(set[&point(0)].output.amount, 50);
+    let batch = [first.as_slice(), second.as_slice()];
+    assert_eq!(snapshot(&set).validate(&batch), Ok(3));
+    assert_eq!(set.len(), 1);
+    assert_eq!(apply(&mut set, &batch), Ok(3));
+    assert_eq!(set.len(), 1);
+    assert!(!set.contains_key(&link));
+    assert_eq!(set[&last].output.amount, 47);
+}
+
+#[test]
+fn output_collision_does_not_overwrite_an_existing_coin() {
+    let mut set = coins(&[50, 99]);
+    let tx = signed(&set, &[0], &[25, 24]);
+    let txid = tx.txid(NET).unwrap();
+    let conflict = OutPoint { txid, index: 1 };
+    let original = set.remove(&point(1)).unwrap();
+    set.insert(conflict, original);
+    let result = apply(&mut set, &[&tx.encode().unwrap()]);
+    assert_eq!(result, Err(Error::Collision));
+    assert_eq!(set.len(), 2);
+    assert_eq!(set[&point(0)].output.amount, 50);
+    assert_eq!(set[&conflict].output.amount, 99);
 }

@@ -6,7 +6,7 @@ use lolcoin_core::policy::{Error as PolicyError, Locks, Policy, Proof};
 use lolcoin_core::policy_codec::Condition;
 use lolcoin_core::policy_signing::{Error as SignError, Input as Source, Output as Pay, Signing};
 use lolcoin_core::transfer::OutPoint;
-use lolcoin_core::utxo_v2::{Coin, Error, Snapshot, Utxos};
+use lolcoin_core::utxo_v2::{apply_batch, Coin, Error, Snapshot, Utxos};
 use lolcoin_core::wire_v2::{Input, Output, Transaction};
 use std::sync::OnceLock;
 
@@ -56,6 +56,7 @@ fuzz_target!(|data: &[u8]| {
     let mut tx = Transaction { inputs, outputs: vec![target] };
     let mut view = Snapshot { network: NET, height: 101, previous_mtp: 6000, coins: &coins };
     let valid = tx.encode().unwrap();
+    let created = OutPoint { txid: tx.txid(NET).unwrap(), index: 0 };
     let total = u128::from(a) + u128::from(b);
     let baseline = if amount == 0 {
         Err(Error::InvalidAmount)
@@ -110,8 +111,21 @@ fuzz_target!(|data: &[u8]| {
         view.validate(&[&altered])
     };
     assert_eq!(result, expected);
+    let network = view.network;
+    let height = view.height;
+    let mtp = view.previous_mtp;
     view.network = NET;
     view.height = 101;
     view.previous_mtp = 6000;
     assert_eq!(view.validate(&[&valid]), Ok(u128::from(b)));
+    let mut batch = vec![altered.as_slice()];
+    if mode == 7 {
+        batch.insert(0, valid.as_slice());
+    }
+    assert_eq!(apply_batch(&mut coins, network, height, mtp, &batch), expected);
+    assert_eq!(coins.len(), 2);
+    assert_eq!(apply_batch(&mut coins, NET, 101, 6000, &[&valid]), Ok(u128::from(b)));
+    assert_eq!(coins.len(), 1);
+    assert_eq!(coins[&created].output.amount, a);
+    assert_eq!(apply_batch(&mut coins, NET, 101, 6000, &[&valid]), Err(Error::Missing));
 });

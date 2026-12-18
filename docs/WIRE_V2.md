@@ -22,15 +22,15 @@ cargo +nightly-2026-12-16 fuzz run wire_v2 -- -max_total_time=30 -max_len=4608
 
 ## Проверка по снимку / Snapshot validation
 
-[Snapshot::validate](../src/utxo_v2.rs) принимает непустой пакет независимых переводов. Вызывающий код предоставляет проверенные UTXO v2, идентификатор сети, высоту проверяемого блока и MTP его родителя. Сумма размеров переводов ограничена 1 000 000 байт до декодирования. Это предварительная проверка, для блока нужен отдельный учёт заголовка и остальных данных.
+[Snapshot::validate](../src/utxo_v2.rs) принимает непустой пакет переводов в порядке зависимостей. Вызывающий код предоставляет проверенные UTXO v2, идентификатор сети, высоту проверяемого блока и MTP его родителя. Сумма размеров переводов ограничена 1 000 000 байт до декодирования. Это предварительная проверка, для блока нужен отдельный учёт заголовка и остальных данных.
 
 Валидатор отклоняет отсутствующие и повторные входы, нулевые суммы, превышение расходов, нарушения зрелости и блокировок, неверные подписи. Каждый перевод должен покрывать свои расходы. Разница сумм входов и выходов вычисляется в u128. Общая комиссия возвращается только после проверки всего пакета.
 
-Снимок неизменяемый. Повторные траты отслеживаются в пределах одного вызова. Вызов не создаёт выходы, не применяет блок и не поддерживает расходование нового выхода из этого же пакета. Прототип не подключён к Devnet v1.
+Снимок неизменяемый. Повторные траты отслеживаются в пределах одного вызова. Для проверки потомков учитываются временные выходы родителей. Прототип не подключён к Devnet v1.
 
-The caller supplies trusted v2 UTXOs, network ID, candidate height and parent MTP. The non-empty batch is limited to 1,000,000 serialized bytes before decoding. Block-level overhead requires separate accounting. Each independent transfer must balance on its own. Missing or repeated inputs, zero amounts, overspending, premature spends and invalid signatures are rejected. The total u128 fee is returned only after the entire batch succeeds.
+The caller supplies trusted v2 UTXOs, network ID, candidate height and parent MTP. The non-empty batch is limited to 1,000,000 serialized bytes before decoding. Block-level overhead requires separate accounting. Each transfer must balance on its own. Missing or repeated inputs, zero amounts, overspending, premature spends and invalid signatures are rejected. The total u128 fee is returned only after the entire batch succeeds.
 
-The snapshot is immutable. Duplicate detection is scoped to a single call. No outputs are created, no block is applied and no same-batch child transactions are supported. Devnet v1 is unchanged.
+The snapshot is immutable. Duplicate detection is scoped to a single call. Temporary parent outputs are available to later children during validation. Devnet v1 is unchanged.
 
 ```sh
 cargo test --locked --test utxo_v2
@@ -43,3 +43,17 @@ The utxo_v2 target checks two signed inputs and one output. It models zero amoun
 ```sh
 cargo +nightly-2026-12-16 fuzz run utxo_v2 -- -max_total_time=30 -max_len=25
 ```
+
+## Экспериментальный txid и применение / Draft txid and application
+
+```text
+txid = SHA256("LOLCOIN/TX-BODY/V2" || network_id[32] || body)
+```
+
+Метка ASCII без завершающего нуля. Тело от версии до конца последнего выхода включительно. Группы подписей и их счётчики исключены. Для Merkle используются полные байты с подписями. Проверка этого свойства в тесте не активирует v2 в блоках v1.
+
+apply_batch принимает те же данные, что и предварительная проверка, и изменяемый набор UTXO v2. Дочерний перевод следует за родителем. Новые выходы получают высоту пакета и не являются coinbase. Проверяются все подписи, комиссии и коллизии выходов до записи. Ошибка сохраняет исходный набор. Промежуточный выход, потраченный внутри пакета, не попадает в итоговое состояние. Гарантия относится к памяти процесса, хранение на диске пока не реализовано.
+
+The ASCII tag has no terminator. The body spans the version through the final output, excluding proof groups and counts. Merkle tests use full signed bytes. No v1 block rules change.
+
+apply_batch takes a mutable v2 UTXO set. Parents precede children. New outputs use the supplied height and are not coinbase. All signatures, fees and collisions are checked before committing. Errors preserve the original set. Intermediate outputs spent within the batch never reach the final state. Atomicity is in memory only.
