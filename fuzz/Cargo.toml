@@ -103,3 +103,10 @@ path = "fuzz_targets/utxo_v2.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "block_v2"
+path = "fuzz_targets/block_v2.rs"
+test = false
+doc = false
+bench = false

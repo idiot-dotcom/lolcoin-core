@@ -560,3 +560,57 @@ fn draft_thousand_blocks_preserve_issuance() {
     assert_eq!(coins.len(), 1000);
     assert!(coins.values().all(|c| c.output.amount == BLOCK_SUBSIDY));
 }
+
+#[test]
+#[ignore = "release load test in Rust CI"]
+fn signed_v2_load() {
+    let mut chain = Chain::new().unwrap();
+    for height in 1..=109 {
+        extend(&mut chain, height);
+    }
+    // Reuse ten independent outputs, paying one atomic unit per transfer.
+    let mut points: Vec<_> = chain
+        .snapshot()
+        .coins
+        .iter()
+        .filter(|(_, coin)| coin.height <= 10)
+        .map(|(point, _)| *point)
+        .collect();
+    assert_eq!(points.len(), 10);
+    let payout = output(BLOCK_SUBSIDY + 10);
+    let start = std::time::Instant::now();
+    for round in 1..=1000 {
+        let view = chain.snapshot();
+        let mut pool = Mempool::new(chain.snapshot(), BLOCK_LIMIT);
+        let mut next = Vec::new();
+        for point in &points {
+            let amounts = [BLOCK_SUBSIDY - round];
+            let tx = spend_on(view.network, view.coins, &[*point], &amounts, [0, 2]);
+            let bytes = tx.encode().unwrap();
+            let txid = pool.admit(&bytes).unwrap();
+            next.push(OutPoint { txid, index: 0 });
+        }
+        let batch = pool.select(BLOCK_LIMIT - 1024);
+        assert_eq!(batch.len(), 10);
+        let time = (109 + round) * 60;
+        let block = chain
+            .mine_candidate(time, &payout, &batch, 100_000)
+            .unwrap();
+        drop(pool);
+        assert_eq!(chain.append_at(&block, time), Ok(10));
+        let coins = chain.snapshot().coins;
+        for point in &points {
+            assert!(!coins.contains_key(point));
+        }
+        for point in &next {
+            assert_eq!(coins[point].output.amount, BLOCK_SUBSIDY - round);
+        }
+        points = next;
+    }
+    let coins = chain.snapshot().coins;
+    assert_eq!(coins.len(), 1109);
+    let units: u128 = coins.values().map(|c| u128::from(c.output.amount)).sum();
+    assert_eq!(units, 1109 * u128::from(BLOCK_SUBSIDY));
+    let elapsed = start.elapsed();
+    eprintln!("v2 height=1109 tx=10000 proofs=20000 units={units} elapsed={elapsed:?}");
+}

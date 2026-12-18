@@ -33,3 +33,7 @@ jobs:
         run: |
           cargo +1.100.1 test --locked --release --test devnet_issuance --no-run
           /usr/bin/time -v cargo +1.100.1 test --locked --release --test devnet_issuance -- --ignored --nocapture --test-threads=1
+      - name: Signed draft v2 blocks
+        timeout-minutes: 5
+        run: |
+          cargo +1.100.1 test --locked --release --test utxo_v2 -- --ignored --exact signed_v2_load --nocapture

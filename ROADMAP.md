@@ -5,7 +5,7 @@
 ## Текущие задачи / Current work
 
 - [x] Цепочка заголовков Devnet, SHA-256 PoW, ASERT, MTP / Devnet header chain and validation
-- [x] В ветке PR #11 подключены тринадцать fuzz-целей и аудит двух Cargo.lock / Thirteen fuzz targets and two lockfile audits in PR #11
+- [x] В ветке PR #11 подключены четырнадцать fuzz-целей и аудит двух Cargo.lock / Fourteen fuzz targets and two lockfile audits in PR #11
 - [x] В PR #11 проверяются подписи Ed25519, комиссии и откат пакета UTXO / Isolated signature, fee and batch rollback checks in PR #11
 - [ ] [TASK-001](https://github.com/idiot-dotcom/lolcoin-core/issues/17) — согласовать подписи / review signing rules
 - [ ] [TASK-002](https://github.com/idiot-dotcom/lolcoin-core/issues/20) — согласовать формат, txid, Merkle, Genesis и выпуск / approve encoding, txid, Merkle, genesis and issuance
@@ -27,6 +27,7 @@
 - [x] Fuzz-тест UTXO v2 с проверкой комиссий и повторной траты / v2 snapshot fuzzing for fees and double spending
 - [x] Экспериментальные txid v2 и атомарное применение зависимых переводов / Draft v2 txids and atomic application of ordered transfers
 - [x] [Экспериментальный mempool v2 по снимку / Experimental snapshot-based v2 mempool](src/mempool/v2.rs)
+- [x] [Нагрузочный тест подписанных блоков v2](tests/utxo_v2.rs) и [фаззинг полного блока](fuzz/fuzz_targets/block_v2.rs) подключены к CI / Signed v2 load and block fuzz tests wired into CI
 - [ ] [Полные блоки v2](docs/WIRE_V2.md) — проверка прототипа и согласование активации / Test isolated full blocks and review activation (#25)
 - [ ] Согласовать активацию и подключение к Chain / Review activation and integrate with Chain
 - [ ] Долговременное хранение и сетевой запуск / Persistent storage and network deployment

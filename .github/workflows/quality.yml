@@ -39,4 +39,5 @@ jobs:
       - run: cargo +nightly-2026-12-16 fuzz run policy_signing -- -max_total_time=30 -max_len=32
       - run: cargo +nightly-2026-12-16 fuzz run wire_v2 -- -max_total_time=30 -max_len=4608
       - run: cargo +nightly-2026-12-16 fuzz run utxo_v2 -- -max_total_time=30 -max_len=25
+      - run: cargo +nightly-2026-12-16 fuzz run block_v2 -- -max_total_time=30 -max_len=4096
       - run: git diff --exit-code -- Cargo.lock fuzz/Cargo.lock
