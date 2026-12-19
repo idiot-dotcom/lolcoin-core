@@ -39,3 +39,19 @@ jobs:
       - run: cargo +1.100.1 fmt --all -- --check
       - run: cargo +1.100.1 clippy --locked --all-targets -- -D warnings
       - run: cargo +1.100.1 test --locked --all-targets -- --nocapture
+      - name: Measure optimized recovery
+        run: cargo +1.100.1 test --locked --release --test recovery -- --nocapture
+      - name: Interrupt synchronous WAL commit (test binary only)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cc -Wall -Wextra -Werror -c tests/wal_fault.c -o "$RUNNER_TEMP/wal_fault.o"
+          cargo +1.100.1 rustc --locked --release --test recovery --message-format=json -- \
+            -C link-arg="$RUNNER_TEMP/wal_fault.o" \
+            -C link-arg=-Wl,--wrap=fdatasync -C link-arg=-Wl,--wrap=fsync \
+            > "$RUNNER_TEMP/wal-build.jsonl"
+          exe=$(jq -r 'select(.target.name=="recovery" and .executable!=null) | .executable' "$RUNNER_TEMP/wal-build.jsonl")
+          test -x "$exe"
+          "$exe" --ignored --exact wal_sync_boundary --nocapture | tee "$RUNNER_TEMP/wal-result"
+          grep -F '1 passed; 0 failed' "$RUNNER_TEMP/wal-result"

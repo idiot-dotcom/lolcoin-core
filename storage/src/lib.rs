@@ -5,7 +5,7 @@ use lolcoin_core::devnet::v2::replay::Checkpoint;
 use lolcoin_core::devnet::v2::{BlockUpdate, Chain, Error as BlockError};
 use lolcoin_core::transfer::OutPoint;
 use lolcoin_core::utxo_v2::Coin;
-use rocksdb::{IteratorMode, Options, WriteBatch, WriteOptions, DB};
+use rocksdb::{Options, WriteBatch, WriteOptions, DB};
 use std::path::Path;
 
 const SCHEMA: &[u8] = b"lolcoin/devnet-v2-draft1/storage-1";
@@ -148,10 +148,15 @@ impl Store {
         }
         // All required keys were checked above. Extra keys indicate stale data.
         let mut count = 0u128;
-        for item in db.iterator(IteratorMode::Start) {
-            item?;
+        // Count keys without copying all block values into Rust a second time.
+        let mut iter = db.raw_iterator();
+        iter.seek_to_first();
+        while iter.valid() {
             count += 1;
+            iter.next();
         }
+        iter.status()?;
+        drop(iter);
         if count != 3 + 3 * u128::from(expected.height) + coins.len() as u128 {
             return Err(Error::Inconsistent);
         }

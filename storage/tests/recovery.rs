@@ -175,3 +175,100 @@ fn reopen_ten_thousand_dependent_spends() {
         .sum();
     eprintln!("rocksdb height=1109 tx=10000 reopen={elapsed:?} bytes={bytes}");
 }
+
+#[test]
+fn reject_changed_block_header_and_coin_without_repair() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("db");
+    let mut store = Store::create(&path).unwrap();
+    let block = candidate(store.chain());
+    store.append_at(&block, 60).unwrap();
+    let expected = store.chain().checkpoint();
+    let point = *store.chain().snapshot().coins.keys().next().unwrap();
+    drop(store);
+
+    let mut coin = vec![b'u'];
+    coin.extend(point.txid);
+    coin.extend(point.index.to_be_bytes());
+    let mut header = vec![b'h'];
+    header.extend(expected.tip);
+    let mut body = vec![b'b'];
+    body.extend(expected.tip);
+    for key in [body, header, coin] {
+        let db = DB::open(&Options::default(), &path).unwrap();
+        let original = db.get(&key).unwrap().unwrap();
+        let mut changed = original.clone();
+        *changed.last_mut().unwrap() ^= 1;
+        db.put(&key, &changed).unwrap();
+        drop(db);
+
+        let result = Store::open(&path, expected, 60);
+        if key[0] == b'b' {
+            let root_error = lolcoin_core::devnet::v2::Error::Root;
+            assert!(matches!(result, Err(Error::Block(e)) if e == root_error));
+        } else {
+            assert!(matches!(result, Err(Error::Inconsistent)));
+        }
+        let db = DB::open(&Options::default(), &path).unwrap();
+        assert_eq!(db.get(&key).unwrap().unwrap(), changed);
+        db.put(&key, original).unwrap();
+        drop(db);
+        Store::open(&path, expected, 60).unwrap();
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "run by the separately linked WAL fault job"]
+fn wal_sync_boundary() {
+    use std::path::Path;
+    use std::process::Command;
+
+    const CASE: &str = "LOLCOIN_WAL_CASE";
+    if let Ok(mode) = std::env::var(CASE) {
+        let mut store = Store::create(Path::new("db")).unwrap();
+        let first = candidate(store.chain());
+        store.append_at(&first, 60).unwrap();
+        let before = store.chain().checkpoint();
+        let second = candidate(store.chain());
+        std::fs::write("armed", b"").unwrap();
+        let result = store.append_at(&second, 120);
+        assert_eq!(mode, "io", "WAL sync hook did not exit");
+        assert!(matches!(result, Err(Error::Database(_))));
+        assert_eq!(store.chain().checkpoint(), before);
+        assert_eq!(store.chain().snapshot().coins.len(), 1);
+        let retry = store.append_at(&second, 120);
+        assert!(matches!(retry, Err(Error::ReopenRequired)));
+        std::process::exit(83);
+    }
+
+    let mut reference = Chain::new().unwrap();
+    let first = candidate(&reference);
+    reference.append_at(&first, 60).unwrap();
+    let before = reference.checkpoint();
+    let second = candidate(&reference);
+    reference.append_at(&second, 120).unwrap();
+    let after = reference.checkpoint();
+
+    for (mode, code) in [("stop", 81), ("after", 82), ("io", 83)] {
+        let root = tempfile::tempdir().unwrap();
+        let status = Command::new(std::env::current_exe().unwrap())
+            .current_dir(root.path())
+            .env(CASE, mode)
+            .args(["--ignored", "--exact", "wal_sync_boundary"])
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(code), "mode={mode}");
+        let path = root.path().join("db");
+        let recovered = match Store::open(&path, after, 120) {
+            Ok(store) => store,
+            Err(Error::Inconsistent) if mode != "after" => {
+                Store::open(&path, before, 120).unwrap()
+            }
+            _ => panic!("unexpected WAL recovery outcome for {mode}"),
+        };
+        let height = recovered.chain().checkpoint().height;
+        assert_eq!(recovered.chain().snapshot().coins.len() as u64, height);
+        eprintln!("wal case={mode} height={height}");
+    }
+}
