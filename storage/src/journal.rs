@@ -2,6 +2,7 @@
 //! Обе базы локальные. Совместный откат обеих копий здесь не обнаруживается.
 
 use super::{tip, write, Chain, Checkpoint, Error, Options, Path, Store, WriteBatch, DB};
+use super::{WriteTimes, TRACKED};
 
 const RECORD: &[u8] = b"lolcoin/devnet-v2-draft1/checkpoint-1";
 
@@ -61,7 +62,7 @@ impl JournaledStore {
         options.create_if_missing(true);
         options.set_error_if_exists(true);
         let journal = DB::open(&options, root.join("journal"))?;
-        let store = Store::create(&root.join("db"))?;
+        let store = Store::initialize(&root.join("db"), TRACKED)?;
         save(&journal, store.chain().checkpoint(), None)?;
         Ok(Self { store, journal })
     }
@@ -86,7 +87,7 @@ impl JournaledStore {
                 }
             }
         };
-        let store = Store::verify(db, expected, now)?;
+        let store = Store::verify(db, expected, now, TRACKED)?;
         if outcome == Recovery::Applied && store.chain().tip().previous_hash != before.tip {
             return Err(Error::Inconsistent);
         }
@@ -103,6 +104,14 @@ impl JournaledStore {
     }
 
     pub fn append_at(&mut self, block: &[u8], now: u64) -> Result<u128, Error> {
-        self.store.append_inner(block, now, Some(&self.journal))
+        let log = Some(&self.journal);
+        self.store.append_inner(block, now, log, None)
+    }
+
+    pub fn append_timed(&mut self, block: &[u8], now: u64) -> Result<(u128, WriteTimes), Error> {
+        let mut times = WriteTimes::default();
+        let log = Some(&self.journal);
+        let fees = self.store.append_inner(block, now, log, Some(&mut times))?;
+        Ok((fees, times))
     }
 }

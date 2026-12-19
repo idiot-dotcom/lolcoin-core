@@ -155,6 +155,9 @@ fn reopen_ten_thousand_dependent_spends() {
     let mut journal = JournaledStore::create(&tracked).unwrap();
     let mut plain_times = Vec::new();
     let mut journal_times = Vec::new();
+    let mut intent = Duration::ZERO;
+    let mut main = Duration::ZERO;
+    let mut confirm = Duration::ZERO;
     let mut reference = Chain::new().unwrap();
     let net = reference.snapshot().network;
     for height in 1..=109 {
@@ -183,7 +186,13 @@ fn reopen_ten_thousand_dependent_spends() {
         assert_eq!(reference.append_at(&block, time), Ok(10));
         // Alternate first writer. Block generation is outside both timings.
         let plain = || store.append_at(&block, time);
-        let tracked = || journal.append_at(&block, time);
+        let tracked = || {
+            let (fee, times) = journal.append_timed(&block, time)?;
+            intent += times.intent;
+            main += times.main;
+            confirm += times.confirm;
+            Ok(fee)
+        };
         if height.is_multiple_of(2) {
             timed_append(&mut plain_times, plain);
             timed_append(&mut journal_times, tracked);
@@ -230,6 +239,9 @@ fn reopen_ten_thousand_dependent_spends() {
     }
     let main_bytes = directory_bytes(&tracked.join("db"));
     let log_bytes = directory_bytes(&tracked.join("journal"));
+    let writes = intent + main + confirm;
+    assert!(writes <= journal_times.iter().sum());
+    eprintln!("journal stages: intent={intent:?} main={main:?} confirm={confirm:?}");
     report("journal", journal_times, elapsed, main_bytes + log_bytes);
 }
 
@@ -435,4 +447,58 @@ fn journal_never_repairs_an_unexpected_tip_or_wrong_parent() {
     let (store, state) = JournaledStore::open(&path, 120).unwrap();
     assert_eq!(state, Recovery::Applied);
     assert_eq!(store.chain().checkpoint(), after);
+}
+
+#[test]
+fn direct_open_cannot_bypass_a_journal() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("tracked");
+    let mut store = JournaledStore::create(&path).unwrap();
+    let first = candidate(store.chain());
+    store.append_at(&first, 60).unwrap();
+    let checkpoint = store.chain().checkpoint();
+    drop(store);
+
+    let db = path.join("db");
+    let result = Store::open(&db, checkpoint, 60);
+    assert!(matches!(result, Err(Error::Inconsistent)));
+    let (reopened, status) = JournaledStore::open(&path, 60).unwrap();
+    assert_eq!(status, Recovery::Clean);
+    assert_eq!(reopened.chain().checkpoint(), checkpoint);
+    drop(reopened);
+
+    // The original prototype used the same tag in both modes.
+    let raw = DB::open(&Options::default(), &db).unwrap();
+    raw.put(b"schema", b"lolcoin/devnet-v2-draft1/storage-1")
+        .unwrap();
+    drop(raw);
+    let mut legacy = Store::open(&db, checkpoint, 60).unwrap();
+    let second = candidate(legacy.chain());
+    let rejected = legacy.append_at(&second, 120);
+    assert!(matches!(rejected, Err(Error::LegacyReadOnly)));
+    assert_eq!(legacy.chain().checkpoint(), checkpoint);
+    drop(legacy);
+    let (mut verified, status) = JournaledStore::open(&path, 60).unwrap();
+    assert_eq!(status, Recovery::Clean);
+    verified.append_at(&second, 120).unwrap();
+    assert_eq!(verified.chain().checkpoint().height, 2);
+}
+
+#[test]
+fn matching_genesis_does_not_make_a_plain_database_journaled() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("tracked");
+    let tracked = JournaledStore::create(&path).unwrap();
+    let genesis = tracked.chain().checkpoint();
+    drop(tracked);
+    let backup = path.join("original");
+    let db = path.join("db");
+    std::fs::rename(&db, &backup).unwrap();
+    let plain = Store::create(&db).unwrap();
+    assert_eq!(plain.chain().checkpoint(), genesis);
+    drop(plain);
+    let result = JournaledStore::open(&path, 0);
+    assert!(matches!(result, Err(Error::Inconsistent)));
+    let plain = Store::open(&db, genesis, 0).unwrap();
+    assert_eq!(plain.chain().checkpoint(), genesis);
 }

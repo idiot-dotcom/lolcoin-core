@@ -11,8 +11,11 @@ use lolcoin_core::transfer::OutPoint;
 use lolcoin_core::utxo_v2::Coin;
 use rocksdb::{Options, WriteBatch, WriteOptions, DB};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
-const SCHEMA: &[u8] = b"lolcoin/devnet-v2-draft1/storage-1";
+const PLAIN: &[u8] = b"lolcoin/devnet-v2-draft1/plain-2";
+const TRACKED: &[u8] = b"lolcoin/devnet-v2-draft1/tracked-2";
+const LEGACY: &[u8] = b"lolcoin/devnet-v2-draft1/storage-1";
 
 #[derive(Debug)]
 pub enum Error {
@@ -21,6 +24,7 @@ pub enum Error {
     Block(BlockError),
     Inconsistent,
     ReopenRequired,
+    LegacyReadOnly,
 }
 
 impl From<rocksdb::Error> for Error {
@@ -74,12 +78,17 @@ fn persist(db: &DB, block: &[u8], update: BlockUpdate<'_>) -> Result<(), Error> 
     batch.put(key(b'b', &hash), block);
     batch.put(key(b'h', &hash), update.header.encode());
     batch.put(key(b'i', &update.height.to_be_bytes()), hash);
+    // A validated new outpoint cannot exist in the previous state. If spent
+    // immediately, neither an insert nor a tombstone belongs in the batch.
     for (point, coin) in update.created {
-        batch.put(coin_key(point), coin_value(coin));
+        if !update.spent.contains(point) {
+            batch.put(coin_key(point), coin_value(coin));
+        }
     }
-    // Deletes come last: an in-block child may already have spent its parent.
     for point in update.spent {
-        batch.delete(coin_key(point));
+        if !update.created.contains_key(point) {
+            batch.delete(coin_key(point));
+        }
     }
     batch.put(b"tip", tip(update.height, &hash));
     write(db, batch)
@@ -92,15 +101,28 @@ fn require(db: &DB, name: &[u8], expected: &[u8]) -> Result<(), Error> {
     Ok(())
 }
 
+/// Elapsed time inside the three synchronous write stages, excluding validation.
+#[derive(Default, Debug)]
+pub struct WriteTimes {
+    pub intent: Duration,
+    pub main: Duration,
+    pub confirm: Duration,
+}
+
 pub struct Store {
     db: DB,
     chain: Chain,
     stopped: bool,
+    read_only: bool,
 }
 
 impl Store {
     /// Refuse existing directories, including an empty or damaged database.
     pub fn create(path: &Path) -> Result<Self, Error> {
+        Self::initialize(path, PLAIN)
+    }
+
+    fn initialize(path: &Path, schema: &[u8]) -> Result<Self, Error> {
         let chain = Chain::new()?;
         std::fs::create_dir(path).map_err(Error::Directory)?;
         let mut options = Options::default();
@@ -109,7 +131,7 @@ impl Store {
         let db = DB::open(&options, path)?;
         let genesis = chain.checkpoint();
         let mut batch = WriteBatch::default();
-        batch.put(b"schema", SCHEMA);
+        batch.put(b"schema", schema);
         batch.put(b"network", genesis.network);
         batch.put(b"tip", tip(0, &genesis.tip));
         write(&db, batch)?;
@@ -117,21 +139,28 @@ impl Store {
             db,
             chain,
             stopped: false,
+            read_only: false,
         })
     }
 
     /// Revalidate every block against an independently supplied checkpoint.
     pub fn open(path: &Path, expected: Checkpoint, now: u64) -> Result<Self, Error> {
         let db = DB::open(&Options::default(), path)?;
-        Self::verify(db, expected, now)
+        Self::verify(db, expected, now, PLAIN)
     }
 
-    fn verify(db: DB, expected: Checkpoint, now: u64) -> Result<Self, Error> {
+    fn verify(db: DB, expected: Checkpoint, now: u64, mode: &[u8]) -> Result<Self, Error> {
         let mut chain = Chain::new()?;
         if expected.network != chain.checkpoint().network {
             return Err(Error::Inconsistent);
         }
-        require(&db, b"schema", SCHEMA)?;
+        let schema = db.get(b"schema")?.ok_or(Error::Inconsistent)?;
+        if schema != mode && schema != LEGACY {
+            return Err(Error::Inconsistent);
+        }
+        // Legacy files lack a mode tag. Only an independently verified journal
+        // can authorize continuing a legacy chain without explicit migration.
+        let read_only = schema == LEGACY && mode == PLAIN;
         require(&db, b"network", &expected.network)?;
         require(&db, b"tip", &tip(expected.height, &expected.tip))?;
         for height in 1..=expected.height {
@@ -172,6 +201,7 @@ impl Store {
             db,
             chain,
             stopped: false,
+            read_only,
         })
     }
 
@@ -180,7 +210,7 @@ impl Store {
     }
 
     pub fn append_at(&mut self, block: &[u8], now: u64) -> Result<u128, Error> {
-        self.append_inner(block, now, None)
+        self.append_inner(block, now, None, None)
     }
 
     fn append_inner(
@@ -188,7 +218,11 @@ impl Store {
         block: &[u8],
         now: u64,
         journal: Option<&DB>,
+        timing: Option<&mut WriteTimes>,
     ) -> Result<u128, Error> {
+        if self.read_only {
+            return Err(Error::LegacyReadOnly);
+        }
         if self.stopped {
             return Err(Error::ReopenRequired);
         }
@@ -198,14 +232,23 @@ impl Store {
         self.chain.append_with(block, now, |update| {
             // A failed sync can have an uncertain outcome. Never retry blindly.
             *stopped = true;
-            let hash = update.header.hash();
             if let Some(log) = journal {
-                journal::save(log, before, Some(hash))?;
-            }
-            persist(db, block, update)?;
-            if let Some(log) = journal {
+                let hash = update.header.hash();
                 let after = journal::successor(before, hash)?;
+                let start = timing.as_ref().map(|_| Instant::now());
+                journal::save(log, before, Some(hash))?;
+                let prepared = start.map(|_| Instant::now());
+                persist(db, block, update)?;
+                let committed = start.map(|_| Instant::now());
                 journal::save(log, after, None)?;
+                let clocks = (timing, start, prepared, committed);
+                if let (Some(t), Some(a), Some(b), Some(c)) = clocks {
+                    t.intent = b - a;
+                    t.main = c - b;
+                    t.confirm = c.elapsed();
+                }
+            } else {
+                persist(db, block, update)?;
             }
             *stopped = false;
             Ok(())

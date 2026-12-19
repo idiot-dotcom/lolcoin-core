@@ -2,7 +2,7 @@
 
 Экспериментальный адаптер, отдельный пакет. Для сборки нужны Rust, C++, CMake и libclang. Из каталога storage запустить cargo test --locked --all-targets. Тесты создают временные базы. Для новой базы Store::create требует отсутствующий каталог. При открытии существующей базы Store::open требует независимую контрольную точку и время Devnet. При несовпадении данные приложения не перезаписываются. RocksDB при открытии может восстанавливать WAL и обновлять свои служебные файлы.
 
-В режиме одного писателя сначала проверяем блок, затем пишем синхронный WriteBatch с WAL. Ключи schema, network и tip задают формат, сеть, высоту и хеш. Префиксы b и h с хешем хранят блок и заголовок. i с высотой хранит хеш. u с txid и индексом хранит высоту создания, флаг coinbase, сумму и условие. Числа записаны старшим байтом вперёд. Удаления идут последними для трат в том же блоке. При ошибке записи дальнейшая запись блокируется, в памяти остаётся последняя подтверждённая версия.
+В режиме одного писателя сначала проверяем блок, затем пишем синхронный WriteBatch с WAL. Ключи schema, network и tip задают формат, сеть, высоту и хеш. Префиксы b и h с хешем хранят блок и заголовок. i с высотой хранит хеш. u с txid и индексом хранит высоту создания, флаг coinbase, сумму и условие. Числа записаны старшим байтом вперёд. Выходы, созданные и потраченные внутри блока, не попадают в пакет записи. При ошибке записи дальнейшая запись блокируется, в памяти остаётся последняя подтверждённая версия.
 
 Восстановление повторно проверяет все блоки и сверяет индекс, заголовки, каждую монету и число ключей. База предназначена для доверенного локального диска. Открытие не защищено от произвольных файлов RocksDB, исчерпания ресурсов или отката вместе с внешней контрольной точкой. Потеря питания, миграции и реорганизации пока вне прототипа. Нет активации v2 или переноса монет v1.
 
@@ -10,7 +10,7 @@
 
 Isolated experimental crate. Install Rust, C++, CMake and libclang, then run cargo test --locked --all-targets from storage. Tests use temporary databases. Store::create refuses existing directories. Store::open needs an independently trusted checkpoint and Devnet time. RocksDB may perform WAL recovery and update internal files on open.
 
-A single writer validates before a synchronous WAL-backed batch. Metadata keys schema, network and tip track format, network, height and hash. Prefixes b and h map hashes to blocks and headers, i maps height to hash and u maps outpoints to height, coinbase flag, amount and condition. Integers are big-endian. Deletes follow inserts to remove intermediate outputs. A write error stops writes while memory retains the last acknowledged state.
+A single writer validates before a synchronous WAL-backed batch. Metadata keys schema, network and tip track format, network, height and hash. Prefixes b and h map hashes to blocks and headers, i maps height to hash and u maps outpoints to height, coinbase flag, amount and condition. Integers are big-endian. Outputs created and spent within a block are omitted from the write batch. A write error stops writes while memory retains the last acknowledged state.
 
 Open replays blocks and verifies the index, headers, coins and key count. Trusted local files only. Malicious database files, resource exhaustion, rollback of both history and checkpoint, power loss, migrations and reorgs are outside this prototype. No v2 activation or v1 balance migration.
 
@@ -45,3 +45,13 @@ The checkpoint-1 record consists of a tag byte, network ID, big-endian u64 heigh
 The Linux test binary injects three faults at final journal confirmation only after main WAL sync succeeds. Exit before confirmation sync or EIO permits Clean or Applied. Exit after successful confirmation sync requires Clean. All three require the new tip. Reopen, extend and reopen again to check continuity.
 
 Both modes use identical 109 initial blocks followed by 1,000 blocks of ten dependent spends. First writer alternates. Timings include validation and synchronous persistence, excluding generation, signing and reference work. Percentiles use ranks 500 and 950 of 1,000 sorted samples. Full reopen is timed separately. Bytes are logical file lengths at inspection, including both tracked directories. CI timings depend on runner load.
+
+## Режим базы / Storage mode
+
+Исправление #35. Новые базы различаются по значению schema с суффиксом plain-2 или tracked-2. Открытие в другом режиме отклоняется даже при одинаковом Genesis. Старый формат storage-1 не указывает режим. При прямом открытии с внешней контрольной точкой он доступен только для чтения, append_at возвращает LegacyReadOnly. Продолжение записи через JournaledStore возможно при успешной сверке с существующим журналом. Автоматической смены формата нет. Перед обновлением сохраните копии обеих баз.
+
+append_timed измеряет запись намерения, формирование и запись основного пакета и подтверждение. Таймеры не включают проверку блока. Ключи промежуточных выходов отсутствуют до и после блока, поэтому их запись и удаление пропускаются. Проверка переводов не меняется.
+
+New schema suffixes plain-2 and tracked-2 enforce writer separation. Legacy storage-1 has no mode tag. Direct open with an external checkpoint permits inspection only and append_at returns LegacyReadOnly. A verified existing journal can continue writing through JournaledStore. No automatic migration. Preserve both databases before upgrading.
+
+append_timed measures intent, main batch preparation and write, and confirmation separately from validation. Intermediate outputs are absent both before and after the block, so their puts and deletes are skipped without changing validation.
