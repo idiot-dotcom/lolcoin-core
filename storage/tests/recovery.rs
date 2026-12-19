@@ -262,9 +262,7 @@ fn wal_sync_boundary() {
         let path = root.path().join("db");
         let recovered = match Store::open(&path, after, 120) {
             Ok(store) => store,
-            Err(Error::Inconsistent) if mode != "after" => {
-                Store::open(&path, before, 120).unwrap()
-            }
+            Err(Error::Inconsistent) if mode != "after" => Store::open(&path, before, 120).unwrap(),
             _ => panic!("unexpected WAL recovery outcome for {mode}"),
         };
         let height = recovered.chain().checkpoint().height;
