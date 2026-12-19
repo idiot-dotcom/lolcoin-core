@@ -24,6 +24,15 @@ pub enum Error {
     Batch(utxo_v2::Error),
 }
 
+/// Validated delta borrowed only during persistence. Apply inserts before deletes:
+/// an output created and spent in this block appears in both collections.
+pub struct BlockUpdate<'a> {
+    pub height: u64,
+    pub header: &'a Header,
+    pub created: &'a Utxos,
+    pub spent: &'a std::collections::BTreeSet<OutPoint>,
+}
+
 pub struct Chain {
     history: super::Chain,
     coins: Utxos,
@@ -128,6 +137,29 @@ impl Chain {
     }
 
     pub fn append_at(&mut self, block: &[u8], now: u64) -> Result<u128, Error> {
+        self.append_with(block, now, |_| Ok(()))
+    }
+
+    /// Publish in memory only after the caller has persisted the whole batch.
+    pub fn append_with<E: From<Error>>(
+        &mut self,
+        block: &[u8],
+        now: u64,
+        persist: impl FnOnce(BlockUpdate<'_>) -> Result<(), E>,
+    ) -> Result<u128, E> {
+        let (header, changes) = self.prepare_block(block, now)?;
+        persist(BlockUpdate {
+            height: self.history.height() + 1,
+            header: &header,
+            created: &changes.created,
+            spent: &changes.spent,
+        })?;
+        let fees = changes.commit(&mut self.coins);
+        self.history.headers.push(header);
+        Ok(fees)
+    }
+
+    fn prepare_block(&self, block: &[u8], now: u64) -> Result<(Header, Changes), Error> {
         let header = self
             .history
             .check_header(block, now, 2)
@@ -154,8 +186,6 @@ impl Chain {
             return Err(Error::Batch(utxo_v2::Error::Collision));
         }
         changes.created.insert(point, coin);
-        let fees = changes.commit(&mut self.coins);
-        self.history.headers.push(header);
-        Ok(fees)
+        Ok((header, changes))
     }
 }

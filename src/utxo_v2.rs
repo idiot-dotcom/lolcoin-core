@@ -52,7 +52,7 @@ fn signing_output(output: &Output) -> policy_signing::Output<'_> {
 
 #[derive(Default)]
 pub(crate) struct Changes {
-    spent: BTreeSet<OutPoint>,
+    pub(crate) spent: BTreeSet<OutPoint>,
     pub(crate) created: Utxos,
     pub(crate) fees: u128,
 }

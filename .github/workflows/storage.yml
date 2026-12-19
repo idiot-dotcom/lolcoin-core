@@ -1,19 +1,41 @@
 name: Storage
 on:
   push:
-    branches: ["storage/**"]
+    branches: ["storage/**", "qa/**", main]
+  pull_request:
+    branches: [main]
 permissions:
   contents: read
+defaults:
+  run:
+    working-directory: storage
 jobs:
-  resolve:
+  audit:
     runs-on: ubuntu-24.04
-    defaults:
-      run:
-        working-directory: storage
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: rustup toolchain install 1.100.1 --profile minimal
-      - run: cargo +1.100.1 generate-lockfile
-      - run: python3 -c "import json,pathlib; print('LOCKJSON='+json.dumps(pathlib.Path('Cargo.lock').read_text()))"
+      - run: cargo install cargo-audit --version 0.23.0 --locked
+      - run: cargo audit
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+      - name: Locate libclang on Windows
+        if: runner.os == 'Windows'
+        run: |
+          $llvm = Join-Path $env:ProgramFiles 'LLVM\bin'
+          if (!(Test-Path (Join-Path $llvm 'libclang.dll'))) { throw 'Missing libclang' }
+          "LIBCLANG_PATH=$llvm" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - run: cargo +1.100.1 fmt --all -- --check
+      - run: cargo +1.100.1 clippy --locked --all-targets -- -D warnings
+      - run: cargo +1.100.1 test --locked --all-targets -- --nocapture
