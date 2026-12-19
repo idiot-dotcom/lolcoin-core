@@ -8,6 +8,7 @@ use lolcoin_core::wire_v2::{Input, Output, Transaction};
 use lolcoin_core::BLOCK_SUBSIDY;
 use lolcoin_storage::{Error, JournaledStore, Recovery, Store};
 use rocksdb::{Options, DB};
+use std::time::{Duration, Instant};
 
 fn payout(amount: u64) -> Output {
     let key = SigningKey::from_bytes(&[5; 32]).verifying_key().to_bytes();
@@ -121,23 +122,52 @@ fn acknowledged_block_recovers_without_destructors() {
     assert_eq!(store.chain().checkpoint().height, 2);
 }
 
+fn timed_append(samples: &mut Vec<Duration>, append: impl FnOnce() -> Result<u128, Error>) {
+    let start = Instant::now();
+    let fees = append().unwrap();
+    samples.push(start.elapsed());
+    assert_eq!(fees, 10);
+}
+
+fn report(mode: &str, mut samples: Vec<Duration>, reopen: Duration, bytes: u64) {
+    assert_eq!(samples.len(), 1000);
+    samples.sort_unstable();
+    let total: Duration = samples.iter().sum();
+    let p50 = samples[499];
+    let p95 = samples[949];
+    eprintln!("mode={mode} blocks=1000 tx=10000 total={total:?} p50={p50:?} p95={p95:?}");
+    eprintln!("mode={mode} height=1109 reopen={reopen:?} bytes={bytes}");
+}
+
+fn directory_bytes(path: &std::path::Path) -> u64 {
+    std::fs::read_dir(path)
+        .unwrap()
+        .map(|entry| entry.unwrap().metadata().unwrap().len())
+        .sum()
+}
+
 #[test]
 fn reopen_ten_thousand_dependent_spends() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("db");
     let mut store = Store::create(&path).unwrap();
+    let tracked = root.path().join("tracked");
+    let mut journal = JournaledStore::create(&tracked).unwrap();
+    let mut plain_times = Vec::new();
+    let mut journal_times = Vec::new();
     let mut reference = Chain::new().unwrap();
     let net = reference.snapshot().network;
     for height in 1..=109 {
         let block = candidate(&reference);
         reference.append_at(&block, height * 60).unwrap();
         store.append_at(&block, height * 60).unwrap();
+        journal.append_at(&block, height * 60).unwrap();
     }
     let coins = reference.snapshot().coins;
     let mut point = *coins.iter().find(|(_, c)| c.height == 1).unwrap().0;
     let reward = payout(BLOCK_SUBSIDY + 10);
     let mut amount = BLOCK_SUBSIDY;
-    for height in 110..=1109 {
+    for height in 110u64..=1109 {
         let mut transfers = Vec::new();
         for _ in 0..10 {
             let (next, bytes) = spend(net, point, amount);
@@ -151,12 +181,23 @@ fn reopen_ten_thousand_dependent_spends() {
             .mine_candidate(time, &reward, &batch, 100_000)
             .unwrap();
         assert_eq!(reference.append_at(&block, time), Ok(10));
-        assert_eq!(store.append_at(&block, time).unwrap(), 10);
+        // Alternate first writer. Block generation is outside both timings.
+        let plain = || store.append_at(&block, time);
+        let tracked = || journal.append_at(&block, time);
+        if height.is_multiple_of(2) {
+            timed_append(&mut plain_times, plain);
+            timed_append(&mut journal_times, tracked);
+        } else {
+            timed_append(&mut journal_times, tracked);
+            timed_append(&mut plain_times, plain);
+        }
     }
     let expected = reference.checkpoint();
     assert_eq!(store.chain().checkpoint(), expected);
+    assert_eq!(journal.chain().checkpoint(), expected);
     drop(store);
-    let start = std::time::Instant::now();
+    drop(journal);
+    let start = Instant::now();
     let reopened = Store::open(&path, expected, 1109 * 60).unwrap();
     let elapsed = start.elapsed();
     let view = reopened.chain().snapshot();
@@ -169,11 +210,27 @@ fn reopen_ten_thousand_dependent_spends() {
         .map(|c| u128::from(c.output.amount))
         .sum();
     assert_eq!(total, 1109 * u128::from(BLOCK_SUBSIDY));
-    let bytes: u64 = std::fs::read_dir(&path)
-        .unwrap()
-        .map(|entry| entry.unwrap().metadata().unwrap().len())
-        .sum();
-    eprintln!("rocksdb height=1109 tx=10000 reopen={elapsed:?} bytes={bytes}");
+    report("plain", plain_times, elapsed, directory_bytes(&path));
+
+    let start = Instant::now();
+    let (restored, outcome) = JournaledStore::open(&tracked, 1109 * 60).unwrap();
+    let elapsed = start.elapsed();
+    assert_eq!(outcome, Recovery::Clean);
+    assert_eq!(restored.chain().checkpoint(), expected);
+    let actual = restored.chain().snapshot();
+    assert_eq!(actual.previous_mtp, view.previous_mtp);
+    assert_eq!(actual.coins.len(), view.coins.len());
+    for (point, coin) in view.coins {
+        let saved = &actual.coins[point];
+        assert_eq!(saved.height, coin.height);
+        assert_eq!(saved.coinbase, coin.coinbase);
+        assert_eq!(saved.output.amount, coin.output.amount);
+        let condition = coin.output.condition.encode();
+        assert_eq!(saved.output.condition.encode(), condition);
+    }
+    let main_bytes = directory_bytes(&tracked.join("db"));
+    let log_bytes = directory_bytes(&tracked.join("journal"));
+    report("journal", journal_times, elapsed, main_bytes + log_bytes);
 }
 
 #[test]
@@ -233,13 +290,17 @@ fn wal_sync_boundary() {
         let second = candidate(store.chain());
         std::fs::write("armed", b"").unwrap();
         let result = store.append_at(&second, 120);
-        assert_eq!(mode, "io", "WAL sync hook did not exit");
+        let exit_code = match mode.as_str() {
+            "io" => 83,
+            "confirm-io" => 87,
+            _ => panic!("WAL sync hook did not exit"),
+        };
         assert!(matches!(result, Err(Error::Database(_))));
         assert_eq!(store.chain().checkpoint(), before);
         assert_eq!(store.chain().snapshot().coins.len(), 1);
         let retry = store.append_at(&second, 120);
         assert!(matches!(retry, Err(Error::ReopenRequired)));
-        std::process::exit(83);
+        std::process::exit(exit_code);
     }
 
     let mut reference = Chain::new().unwrap();
@@ -250,7 +311,15 @@ fn wal_sync_boundary() {
     reference.append_at(&second, 120).unwrap();
     let after = reference.checkpoint();
 
-    let cases = [("stop", 81), ("after", 82), ("io", 83), ("intent", 84)];
+    let cases = [
+        ("stop", 81),
+        ("after", 82),
+        ("io", 83),
+        ("intent", 84),
+        ("confirm-stop", 85),
+        ("confirm-after", 86),
+        ("confirm-io", 87),
+    ];
     for (mode, code) in cases {
         let root = tempfile::tempdir().unwrap();
         let status = Command::new(std::env::current_exe().unwrap())
@@ -266,7 +335,14 @@ fn wal_sync_boundary() {
         match outcome {
             Recovery::NotApplied => assert_eq!(checkpoint, before),
             Recovery::Applied => assert_eq!(checkpoint, after),
-            Recovery::Clean => panic!("missing intent for {mode}"),
+            Recovery::Clean => assert!(mode.starts_with("confirm-")),
+        }
+        if mode.starts_with("confirm-") {
+            // The main batch has already synced. Do not roll back even on EIO.
+            assert_eq!(checkpoint, after);
+            if mode == "confirm-after" {
+                assert_eq!(outcome, Recovery::Clean);
+            }
         }
         if mode == "after" {
             assert_eq!(outcome, Recovery::Applied);
@@ -282,7 +358,12 @@ fn wal_sync_boundary() {
         assert_eq!(reopened.chain().checkpoint(), checkpoint);
         let next = candidate(reopened.chain());
         reopened.append_at(&next, 180).unwrap();
-        assert_eq!(reopened.chain().checkpoint().height, height + 1);
+        let extended = reopened.chain().checkpoint();
+        assert_eq!(extended.height, height + 1);
+        drop(reopened);
+        let (final_store, status) = JournaledStore::open(&path, 180).unwrap();
+        assert_eq!(status, Recovery::Clean);
+        assert_eq!(final_store.chain().checkpoint(), extended);
         eprintln!("wal case={mode} outcome={outcome:?} height={height}");
     }
 }
