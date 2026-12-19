@@ -33,6 +33,7 @@
 - [x] [Независимый блок v2 на высоте 106](tests/block_v2_vectors.py) и тест подписей разных сетей / Independent Python and OpenSSL block vector and signing-domain isolation tests
 - [x] [Повторная проверка истории v2](docs/V2_REPLAY.md) из конечного потока в памяти / Rebuild draft v2 state from a finite block stream
 - [x] [Фаззинг повторной проверки](fuzz/fuzz_targets/replay_v2.rs) и проверка обрыва файла после остановки процесса / Replay fuzzing and interrupted file fixture
+- [ ] [#36 — сравнение веток](docs/BRANCH_WORK.md) в памяти, без переключения сети / In-memory branch comparison only, no activation
 - [ ] RocksDB — атомарная запись, восстановление после сбоя и проверка на диске / Atomic persistence, crash recovery and disk tests
 - [ ] [Полные блоки v2](docs/WIRE_V2.md) — проверка прототипа и согласование активации / Test isolated full blocks and review activation (#25)
 - [ ] Согласовать активацию и подключение к Chain / Review activation and integrate with Chain
