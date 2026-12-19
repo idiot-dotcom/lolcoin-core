@@ -1,6 +1,10 @@
 #![forbid(unsafe_code)]
 //! Experimental single-writer storage for the isolated draft v2 chain.
 
+mod journal;
+
+pub use journal::{JournaledStore, Recovery};
+
 use lolcoin_core::devnet::v2::replay::Checkpoint;
 use lolcoin_core::devnet::v2::{BlockUpdate, Chain, Error as BlockError};
 use lolcoin_core::transfer::OutPoint;
@@ -118,11 +122,15 @@ impl Store {
 
     /// Revalidate every block against an independently supplied checkpoint.
     pub fn open(path: &Path, expected: Checkpoint, now: u64) -> Result<Self, Error> {
+        let db = DB::open(&Options::default(), path)?;
+        Self::verify(db, expected, now)
+    }
+
+    fn verify(db: DB, expected: Checkpoint, now: u64) -> Result<Self, Error> {
         let mut chain = Chain::new()?;
         if expected.network != chain.checkpoint().network {
             return Err(Error::Inconsistent);
         }
-        let db = DB::open(&Options::default(), path)?;
         require(&db, b"schema", SCHEMA)?;
         require(&db, b"network", &expected.network)?;
         require(&db, b"tip", &tip(expected.height, &expected.tip))?;
@@ -172,15 +180,33 @@ impl Store {
     }
 
     pub fn append_at(&mut self, block: &[u8], now: u64) -> Result<u128, Error> {
+        self.append_inner(block, now, None)
+    }
+
+    fn append_inner(
+        &mut self,
+        block: &[u8],
+        now: u64,
+        journal: Option<&DB>,
+    ) -> Result<u128, Error> {
         if self.stopped {
             return Err(Error::ReopenRequired);
         }
+        let before = self.chain.checkpoint();
         let db = &self.db;
         let stopped = &mut self.stopped;
         self.chain.append_with(block, now, |update| {
             // A failed sync can have an uncertain outcome. Never retry blindly.
             *stopped = true;
+            let hash = update.header.hash();
+            if let Some(log) = journal {
+                journal::save(log, before, Some(hash))?;
+            }
             persist(db, block, update)?;
+            if let Some(log) = journal {
+                let after = journal::successor(before, hash)?;
+                journal::save(log, after, None)?;
+            }
             *stopped = false;
             Ok(())
         })

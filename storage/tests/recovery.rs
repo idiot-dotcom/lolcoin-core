@@ -6,7 +6,7 @@ use lolcoin_core::policy_signing::{Input as Source, Output as Pay, Signing};
 use lolcoin_core::transfer::OutPoint;
 use lolcoin_core::wire_v2::{Input, Output, Transaction};
 use lolcoin_core::BLOCK_SUBSIDY;
-use lolcoin_storage::{Error, Store};
+use lolcoin_storage::{Error, JournaledStore, Recovery, Store};
 use rocksdb::{Options, DB};
 
 fn payout(amount: u64) -> Output {
@@ -226,7 +226,7 @@ fn wal_sync_boundary() {
 
     const CASE: &str = "LOLCOIN_WAL_CASE";
     if let Ok(mode) = std::env::var(CASE) {
-        let mut store = Store::create(Path::new("db")).unwrap();
+        let mut store = JournaledStore::create(Path::new("state")).unwrap();
         let first = candidate(store.chain());
         store.append_at(&first, 60).unwrap();
         let before = store.chain().checkpoint();
@@ -250,7 +250,8 @@ fn wal_sync_boundary() {
     reference.append_at(&second, 120).unwrap();
     let after = reference.checkpoint();
 
-    for (mode, code) in [("stop", 81), ("after", 82), ("io", 83)] {
+    let cases = [("stop", 81), ("after", 82), ("io", 83), ("intent", 84)];
+    for (mode, code) in cases {
         let root = tempfile::tempdir().unwrap();
         let status = Command::new(std::env::current_exe().unwrap())
             .current_dir(root.path())
@@ -259,14 +260,98 @@ fn wal_sync_boundary() {
             .status()
             .unwrap();
         assert_eq!(status.code(), Some(code), "mode={mode}");
-        let path = root.path().join("db");
-        let recovered = match Store::open(&path, after, 120) {
-            Ok(store) => store,
-            Err(Error::Inconsistent) if mode != "after" => Store::open(&path, before, 120).unwrap(),
-            _ => panic!("unexpected WAL recovery outcome for {mode}"),
-        };
-        let height = recovered.chain().checkpoint().height;
+        let path = root.path().join("state");
+        let (recovered, outcome) = JournaledStore::open(&path, 120).unwrap();
+        let checkpoint = recovered.chain().checkpoint();
+        match outcome {
+            Recovery::NotApplied => assert_eq!(checkpoint, before),
+            Recovery::Applied => assert_eq!(checkpoint, after),
+            Recovery::Clean => panic!("missing intent for {mode}"),
+        }
+        if mode == "after" {
+            assert_eq!(outcome, Recovery::Applied);
+        }
+        if mode == "intent" {
+            assert_eq!(outcome, Recovery::NotApplied);
+        }
+        let height = checkpoint.height;
         assert_eq!(recovered.chain().snapshot().coins.len() as u64, height);
-        eprintln!("wal case={mode} height={height}");
+        drop(recovered);
+        let (mut reopened, status) = JournaledStore::open(&path, 120).unwrap();
+        assert_eq!(status, Recovery::Clean);
+        assert_eq!(reopened.chain().checkpoint(), checkpoint);
+        let next = candidate(reopened.chain());
+        reopened.append_at(&next, 180).unwrap();
+        assert_eq!(reopened.chain().checkpoint().height, height + 1);
+        eprintln!("wal case={mode} outcome={outcome:?} height={height}");
     }
+}
+
+#[test]
+fn journal_reopens_and_rejects_missing_or_truncated_metadata() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("state");
+    let mut store = JournaledStore::create(&path).unwrap();
+    let first = candidate(store.chain());
+    store.append_at(&first, 60).unwrap();
+    let expected = store.chain().checkpoint();
+    assert!(store.append_at(&first, 60).is_err());
+    drop(store);
+    let (reopened, state) = JournaledStore::open(&path, 60).unwrap();
+    assert_eq!(state, Recovery::Clean);
+    assert_eq!(reopened.chain().checkpoint(), expected);
+    drop(reopened);
+
+    let log = path.join("journal");
+    let key = b"lolcoin/devnet-v2-draft1/checkpoint-1";
+    let db = DB::open(&Options::default(), &log).unwrap();
+    let valid = db.get(key).unwrap().unwrap();
+    let mut truncated = valid.clone();
+    truncated[0] = 1;
+    db.put(key, &truncated).unwrap();
+    drop(db);
+    assert!(JournaledStore::open(&path, 60).is_err());
+    let db = DB::open(&Options::default(), &log).unwrap();
+    db.delete(key).unwrap();
+    drop(db);
+    assert!(JournaledStore::open(&path, 60).is_err());
+}
+
+#[test]
+fn journal_never_repairs_an_unexpected_tip_or_wrong_parent() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("state");
+    let mut store = JournaledStore::create(&path).unwrap();
+    let first = candidate(store.chain());
+    store.append_at(&first, 60).unwrap();
+    let before = store.chain().checkpoint();
+    let second = candidate(store.chain());
+    store.append_at(&second, 120).unwrap();
+    let after = store.chain().checkpoint();
+    drop(store);
+
+    let log = path.join("journal");
+    let key = b"lolcoin/devnet-v2-draft1/checkpoint-1";
+    let mut pending = vec![1];
+    pending.extend(before.network);
+    pending.extend(before.height.to_be_bytes());
+    pending.extend(before.tip);
+    pending.extend(after.tip);
+    for offset in [1, 41, 73] {
+        let mut wrong = pending.clone();
+        wrong[offset] ^= 1;
+        let db = DB::open(&Options::default(), &log).unwrap();
+        db.put(key, &wrong).unwrap();
+        drop(db);
+        let result = JournaledStore::open(&path, 120);
+        assert!(matches!(result, Err(Error::Inconsistent)));
+        let db = DB::open(&Options::default(), &log).unwrap();
+        assert_eq!(db.get(key).unwrap().unwrap(), wrong);
+    }
+    let db = DB::open(&Options::default(), &log).unwrap();
+    db.put(key, &pending).unwrap();
+    drop(db);
+    let (store, state) = JournaledStore::open(&path, 120).unwrap();
+    assert_eq!(state, Recovery::Applied);
+    assert_eq!(store.chain().checkpoint(), after);
 }

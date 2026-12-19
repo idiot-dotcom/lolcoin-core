@@ -4,7 +4,7 @@
 
 В режиме одного писателя сначала проверяем блок, затем пишем синхронный WriteBatch с WAL. Ключи schema, network и tip задают формат, сеть, высоту и хеш. Префиксы b и h с хешем хранят блок и заголовок. i с высотой хранит хеш. u с txid и индексом хранит высоту создания, флаг coinbase, сумму и условие. Числа записаны старшим байтом вперёд. Удаления идут последними для трат в том же блоке. При ошибке записи дальнейшая запись блокируется, в памяти остаётся последняя подтверждённая версия.
 
-Восстановление повторно проверяет все блоки и сверяет индекс, заголовки, каждую монету и число ключей. База предназначена для доверенного локального диска. Открытие не защищено от произвольных файлов RocksDB, исчерпания ресурсов или отката вместе с внешней контрольной точкой. Сохранение независимой контрольной точки, потеря питания, миграции и реорганизации пока вне прототипа. Нет активации v2 или переноса монет v1.
+Восстановление повторно проверяет все блоки и сверяет индекс, заголовки, каждую монету и число ключей. База предназначена для доверенного локального диска. Открытие не защищено от произвольных файлов RocksDB, исчерпания ресурсов или отката вместе с внешней контрольной точкой. Потеря питания, миграции и реорганизации пока вне прототипа. Нет активации v2 или переноса монет v1.
 
 ## English
 
@@ -12,7 +12,7 @@ Isolated experimental crate. Install Rust, C++, CMake and libclang, then run car
 
 A single writer validates before a synchronous WAL-backed batch. Metadata keys schema, network and tip track format, network, height and hash. Prefixes b and h map hashes to blocks and headers, i maps height to hash and u maps outpoints to height, coinbase flag, amount and condition. Integers are big-endian. Deletes follow inserts to remove intermediate outputs. A write error stops writes while memory retains the last acknowledged state.
 
-Open replays blocks and verifies the index, headers, coins and key count. Trusted local files only. External checkpoint durability, malicious database files, resource exhaustion, rollback of both history and checkpoint, power loss, migrations and reorgs are outside this prototype. No v2 activation or v1 balance migration.
+Open replays blocks and verifies the index, headers, coins and key count. Trusted local files only. Malicious database files, resource exhaustion, rollback of both history and checkpoint, power loss, migrations and reorgs are outside this prototype. No v2 activation or v1 balance migration.
 
 ## Проверка ошибок / Fault tests
 
@@ -23,3 +23,15 @@ Open replays blocks and verifies the index, headers, coins and key count. Truste
 Temporary DB tests on both platforms change a single byte of a block, header or coin independently, assert rejection without repair and reopen after restoring the original. Compare timings within one build profile. Reopen includes full validation.
 
 On Linux a separately linked test executable wraps sync calls for the numbered WAL of the temporary DB only. After the first acknowledged block, exit before sync of block two, exit immediately after successful sync before returning to RocksDB, or return EIO. Only a complete one- or two-block state is valid before sync. Both blocks are required after sync. EIO must stop further writes until reopen. These are process fault tests, not power loss or sector tear simulations.
+
+## JournaledStore
+
+Для новой базы JournaledStore::create создаёт отсутствующий корневой каталог с двумя базами RocksDB, db и journal. Не открывайте db через отдельный пишущий Store. Перед записью проверенного блока журнал синхронно сохраняет прежнюю вершину и ожидаемый хеш. После синхронной записи основной базы журнал фиксирует новую вершину. Любая ошибка записи останавливает дальнейшие записи. Закройте экземпляр и вызовите JournaledStore::open с текущим временем Devnet.
+
+Запись журнала по ключу lolcoin/devnet-v2-draft1/checkpoint-1 содержит флаг u8, сеть (32 байта), высоту u64 BE и хеш вершины (32 байта). При флаге 1 добавлен хеш кандидата (32 байта). Допустимы только 0 и 73 байта либо 1 и 105 байт. Recovery::Clean означает отсутствие незавершённой операции. При NotApplied сохранена прежняя цепочка, при Applied проверены новый блок и его родитель. До завершения сверки блоков и UTXO журнал не обновляется. Блок повторно не отправляется. При несовпадении остановите работу и сохраните обе базы для анализа.
+
+Для обеих баз требуется доверенный локальный диск. Запись журнала отделена от основной базы, но не защищает от совместного отката или потери диска. Формат экспериментальный, автоматического импорта старых баз нет. Отдельный сценарий Linux останавливает процесс после синхронизации намерения до записи основного блока.
+
+For fresh roots only, JournaledStore::create creates sibling db and journal databases. Never write directly through a separate Store. Before committing a validated block, synchronously record the old checkpoint and candidate hash. After the main synchronous batch, confirm the new checkpoint. On write error stop, drop the writer and call JournaledStore::open with current Devnet time.
+
+The checkpoint-1 record consists of a tag byte, network ID, big-endian u64 height and tip hash. Only tag 0 with 73 bytes or tag 1 with 105 bytes including a pending hash is valid. Clean means no pending intent. NotApplied verifies the old state. Applied also checks the new tip's parent. Reconciliation verifies all records before updating the journal and never resubmits the block. Preserve both databases on mismatch. Both directories share a trust boundary and cannot detect joint rollback or disk loss. No automatic migration. Linux also tests exit after intent sync before the main write.

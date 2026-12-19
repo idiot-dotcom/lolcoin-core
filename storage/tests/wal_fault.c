@@ -20,11 +20,15 @@ static int wal_fault(int fd) {
     if (n <= 0 || !getcwd(dir, sizeof(dir))) return 0;
     path[n] = 0;
     size_t len = strlen(dir);
-    if (strncmp(path, dir, len) || strncmp(path + len, "/db/", 4)) return 0;
-    const char *name = path + len + 4;
+    if (strncmp(path, dir, len)) return 0;
+    const int intent = !strcmp(mode, "intent");
+    const char *prefix = intent ? "/state/journal/" : "/state/db/";
+    if (strncmp(path + len, prefix, strlen(prefix))) return 0;
+    const char *name = path + len + strlen(prefix);
     size_t digits = strspn(name, "0123456789");
     if (!digits || strcmp(name + digits, ".log")) return 0;
 
+    if (intent) return 2;
     if (!strcmp(mode, "stop")) _exit(81);
     if (!strcmp(mode, "io")) {
         errno = EIO;
@@ -38,6 +42,7 @@ static int sync_wal(int fd, int (*real_sync)(int)) {
     int mode = wal_fault(fd);
     if (mode < 0) return -1;
     int result = real_sync(fd);
+    if (mode == 2 && result == 0) _exit(84);
     if (mode == 1 && result == 0) _exit(82);
     return result;
 }
