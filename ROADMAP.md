@@ -41,7 +41,8 @@
 - [x] [libp2p на одном компьютере](node/README.md) — обнаружение, обмен блоками и переводами, три процесса / Discovery, block and transfer exchange, three peers
 - [ ] Синхронизация диапазонами и лимиты для внешних узлов / Range sync and external peer limits
 - [ ] Отдельный Genesis v2, домен подписи и испытание на нескольких компьютерах / Independent v2 genesis, signing domain and multi-host trials
-- [ ] Адреса Bech32m, HD-кошелёк и резервные копии / Addresses, HD wallet and backup
+- [x] [Проверка адресов Bech32m на открытых ключах](wallet/README.md) и кандидат Genesis v2 / Public address preview and proposed genesis vector
+- [ ] Утверждение формата адресов, HD-кошелёк и резервные копии / Address format decision, HD wallet and backup
 - [ ] Интеграция, регрессия и ретест открытых дефектов / Integration, regression and defect retests
 
 [src/policy.rs](src/policy.rs) принимает ровно M подписей по возрастающим индексам из N отсортированных уникальных ключей. Высота и MTP предыдущей цепочки проверяются включительно, зрелость награды дополнительно. Это эксперимент. Контекст можно получить из Chain и Mempool для следующего блока. Формат v1 не изменён.
