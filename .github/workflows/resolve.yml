@@ -1,0 +1,19 @@
+name: Resolve node dependencies
+on:
+  push:
+    branches: [build/node-lock-v2]
+permissions:
+  contents: read
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          cp storage/Cargo.lock node/
+          cd node
+          cargo metadata --format-version 1 > /dev/null
+          sha256sum Cargo.lock
+          base64 -w 3000 Cargo.lock | sed 's/^/LOCK:/'
