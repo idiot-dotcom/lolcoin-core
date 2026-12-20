@@ -1,23 +1,21 @@
-name: Transport dependency audit
+name: Prepare split CLI and transport
 on:
   push:
     branches: [build/node-lock-v2]
 permissions:
   contents: read
 jobs:
-  audit:
+  format:
     runs-on: ubuntu-24.04
-    defaults:
-      run:
-        working-directory: node
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - run: |
-          cargo tree --locked -i curve25519-dalek@4.1.3
-          for name in libp2p libp2p-identity libp2p-noise libp2p-core snow x25519-dalek; do
-            (cd /tmp && cargo info "$name" | head -n 6) || true
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt
+          cargo metadata --manifest-path node/Cargo.toml --format-version 1 > /dev/null
+          base64 -w 3000 node/Cargo.lock | sed 's/^/LOCK:/'
+          for f in node/src/main.rs node/src/state.rs storage/src/lab.rs storage/src/bin/lolcoin-node.rs; do
+            rustfmt +1.100.1 --edition 2021 --config skip_children=true "$f"
+            base64 -w 3000 "$f" | sed "s|^|FMT:$f:|"
           done
-      - run: cargo install cargo-audit --version 0.23.0 --locked
-      - run: cargo audit

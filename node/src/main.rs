@@ -1,22 +1,25 @@
 #![forbid(unsafe_code)]
 //! Opt-in local v2 laboratory. No public listeners or arbitrary destination addresses.
 
-mod demo;
 mod state;
 
 use libp2p::futures::StreamExt;
 use libp2p::request_response::{self as rr, ProtocolSupport};
 use libp2p::swarm::SwarmEvent;
 use libp2p::{noise, tcp, yamux, Multiaddr, StreamProtocol, SwarmBuilder};
-use lolcoin_storage::{Error, JournaledStore};
-use state::{clock, Node, Poll, Snapshot};
+use lolcoin_storage::lab::Node;
+use lolcoin_storage::Error;
+use state::{Poll, Snapshot};
 use std::collections::{HashMap, HashSet};
 use std::io::BufRead;
 use std::path::Path;
 use std::time::Duration;
 
 fn port(s: &str) -> Result<u16, String> {
-    s.parse().ok().filter(|n| (39000..39032).contains(n)).ok_or_else(|| "expected port 39000..39031".into())
+    s.parse()
+        .ok()
+        .filter(|n| (39000..39032).contains(n))
+        .ok_or_else(|| "expected port 39000..39031".into())
 }
 
 fn local(n: u16) -> Multiaddr {
@@ -27,23 +30,6 @@ fn debug(e: impl std::fmt::Debug) -> String {
     format!("{e:?}")
 }
 
-fn open(path: &Path, start: u64) -> Result<JournaledStore, String> {
-    let marker = path.join("lab-start");
-    if path.try_exists().map_err(debug)? {
-        let saved = std::fs::read(marker).map_err(debug)?;
-        if saved != start.to_be_bytes() {
-            return Err("different lab start".into());
-        }
-        let (store, recovery) = JournaledStore::open(path, clock(start)).map_err(debug)?;
-        println!("recovery={recovery:?}");
-        Ok(store)
-    } else {
-        let store = JournaledStore::create(path).map_err(debug)?;
-        std::fs::write(marker, start.to_be_bytes()).map_err(debug)?;
-        Ok(store)
-    }
-}
-
 #[tokio::main]
 async fn main() -> Result<(), String> {
     let args: Vec<_> = std::env::args().skip(1).collect();
@@ -52,19 +38,26 @@ async fn main() -> Result<(), String> {
     }
     let own = port(&args[2])?;
     let start = args[3].parse::<u64>().map_err(debug)?;
-    if start == 0 || start > clock(0) {
-        return Err("invalid lab start".into());
-    }
     let seed = args.get(4).map(|s| port(s)).transpose()?;
-    let store = open(Path::new(&args[1]), start)?;
-    let mut node = Node { store, start, port: own, pending: Vec::new() };
+    let mut node = Node::launch(Path::new(&args[1]), own, start)?;
     let protocol = StreamProtocol::new("/lolcoin/local/v2/draft1/1");
-    let config = rr::Config::default().with_request_timeout(Duration::from_secs(8)).with_max_concurrent_streams(8);
-    let behaviour = rr::cbor::Behaviour::<Poll, Option<Snapshot>>::new([(protocol, ProtocolSupport::Full)], config);
+    let config = rr::Config::default()
+        .with_request_timeout(Duration::from_secs(8))
+        .with_max_concurrent_streams(8);
+    let behaviour = rr::cbor::Behaviour::<Poll, Option<Snapshot>>::new(
+        [(protocol, ProtocolSupport::Full)],
+        config,
+    );
     let mut swarm = SwarmBuilder::with_new_identity()
         .with_tokio()
-        .with_tcp(tcp::Config::default(), noise::Config::new, yamux::Config::default).map_err(debug)?
-        .with_behaviour(|_| behaviour).map_err(debug)?
+        .with_tcp(
+            tcp::Config::default(),
+            noise::Config::new,
+            yamux::Config::default,
+        )
+        .map_err(debug)?
+        .with_behaviour(|_| behaviour)
+        .map_err(debug)?
         .with_swarm_config(|cfg| cfg.with_idle_connection_timeout(Duration::from_secs(30)))
         .build();
     swarm.listen_on(local(own)).map_err(debug)?;
@@ -75,7 +68,9 @@ async fn main() -> Result<(), String> {
     let (input, mut commands) = tokio::sync::mpsc::channel(8);
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
-            if input.blocking_send(line).is_err() { break; }
+            if input.blocking_send(line).is_err() {
+                break;
+            }
         }
     });
     loop {
@@ -115,7 +110,7 @@ async fn main() -> Result<(), String> {
                 for peer in peers {
                     if busy.insert(peer) {
                         let hint = known.get(&peer).copied().filter(|(ours, _)| *ours == tip).map(|(_, theirs)| theirs);
-                        swarm.behaviour_mut().send_request(&peer, node.poll(hint));
+                        swarm.behaviour_mut().send_request(&peer, Poll::new(&node, hint));
                     }
                 }
             }
@@ -136,7 +131,7 @@ async fn main() -> Result<(), String> {
                     rr::Message::Request { request, channel, .. } => {
                         let remote = request.port;
                         let list = ports.values().copied().take(8).collect();
-                        let answer = node.answer(request, list).map_err(debug)?;
+                        let answer = request.answer(&node, list).map_err(debug)?;
                         if answer.is_some() && (39000..39032).contains(&remote) && remote != own {
                             ports.insert(peer, remote);
                         }
@@ -145,7 +140,10 @@ async fn main() -> Result<(), String> {
                     rr::Message::Response { response, .. } => {
                         busy.remove(&peer);
                         let Some(data) = response else { continue; };
-                        if !node.receive(&data, peer).map_err(debug)? { continue; }
+                        if data.start != start || data.network != node.store.chain().checkpoint().network || data.ports.len() > 16 {
+                            continue;
+                        }
+                        if !node.receive(&data.blocks, &data.pending, data.tip).map_err(debug)? { continue; }
                         if !data.blocks.is_empty() {
                             known.insert(peer, (node.store.chain().checkpoint().tip, data.tip));
                         }
