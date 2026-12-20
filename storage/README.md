@@ -55,3 +55,13 @@ append_timed измеряет запись намерения, формиров�
 New schema suffixes plain-2 and tracked-2 enforce writer separation. Legacy storage-1 has no mode tag. Direct open with an external checkpoint permits inspection only and append_at returns LegacyReadOnly. A verified existing journal can continue writing through JournaledStore. No automatic migration. Preserve both databases before upgrading.
 
 append_timed measures intent, main batch preparation and write, and confirmation separately from validation. Intermediate outputs are absent both before and after the block, so their puts and deletes are skipped without changing validation.
+
+## Эксперимент смены ветки / Branch switch experiment (#36)
+
+JournaledStore::consider получает полную историю без Genesis. Обе ветки проверяются заново. При меньшей или равной работе и при ошибке проверки записи нет. Для более тяжёлой ветки в журнале сохраняются старая и новая вершины с высотами (тег 2). Один синхронный WriteBatch заменяет блоки, заголовки, индекс высот, UTXO и вершину. После ошибки записи требуется повторное открытие. При восстановлении принимается только одна из двух вершин после полной сверки базы. Старая версия не читает незавершённое намерение с тегом 2.
+
+Проверка на Linux повторяет семь сбоев WAL для обычного добавления и замены 126 → 125. Это остановки процесса и ошибки ввода-вывода, физическое отключение питания не проверяется. Только малые локальные истории. Пакет растёт с обеими ветками, отключённые блоки не архивируются, очередь не сохраняется.
+
+JournaledStore::consider replays both full histories from height one. Invalid, lighter or equal candidates leave storage unchanged. A heavier candidate first records both heights and tip hashes (tag 2). One synchronous batch replaces blocks, headers, height indexes, UTXOs and tip. Reopen after any write error. Recovery accepts only the old or new checkpoint after full verification. Older binaries cannot recover a pending tag 2.
+
+Linux exercises seven WAL process exits or I/O errors for both append and the 126 → 125 switch. This does not test physical power loss. Small local histories only. Batch size scales with both histories. Detached blocks are discarded, and the caller manages the volatile mempool.

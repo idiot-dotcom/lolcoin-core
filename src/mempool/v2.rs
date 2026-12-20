@@ -95,6 +95,16 @@ impl<'a> Mempool<'a> {
         self.queue.insert(id, entry).map_err(|_| Error::Full)
     }
 
+    /// Preserve admission order, including entries beyond one block's budget.
+    pub(crate) fn into_ordered(self) -> Vec<Vec<u8>> {
+        let mut entries = self.queue.entries;
+        self.queue
+            .order
+            .into_iter()
+            .map(|id| entries.remove(&id).expect("indexed entry").bytes)
+            .collect()
+    }
+
     /// Select parent-first transfers within the supplied payload budget.
     pub fn select(&self, budget: usize) -> Vec<&[u8]> {
         self.queue

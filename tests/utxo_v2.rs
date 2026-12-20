@@ -1,4 +1,5 @@
 use ed25519_dalek::{Signer, SigningKey};
+use lolcoin_core::devnet::v2::branches::Branch;
 use lolcoin_core::mempool::v2::{Error as PoolError, Mempool};
 use lolcoin_core::policy::{Error as PolicyError, Locks, Policy, Proof};
 use lolcoin_core::policy_codec::Condition;
@@ -1061,4 +1062,164 @@ fn disk_replay_after_writer_termination() {
     fs::remove_file(dir.join("staging")).unwrap();
     fs::remove_file(dir.join("stable")).unwrap();
     fs::remove_dir(dir).unwrap();
+}
+
+fn branch_block(branch: &Branch, time: u64, tx: Option<&[u8]>) -> Vec<u8> {
+    let fees = if tx.is_some() { 7 } else { 0 };
+    let reward = output(BLOCK_SUBSIDY + fees);
+    branch
+        .chain()
+        .mine_candidate(time, &reward, tx.as_slice(), 100_000)
+        .unwrap()
+}
+
+#[test]
+fn equal_work_keeps_both_tips_and_invalid_blocks_get_no_credit() {
+    use std::cmp::Ordering;
+
+    let mut left = Branch::new().unwrap();
+    let mut right = Branch::new().unwrap();
+    assert_eq!(left.work().bits(), 0);
+    let a = branch_block(&left, 60, None);
+    let b = branch_block(&right, 61, None);
+    right.append_at(&b, 61).unwrap();
+    left.append_at(&a, 61).unwrap();
+    let result = left.compare(&right);
+    assert_eq!(result.common_height, 0);
+    assert_eq!(result.work_order, Ordering::Equal);
+    assert_ne!(left.chain().tip(), right.chain().tip());
+
+    let previous = left.chain().checkpoint();
+    let before = inventory(left.chain());
+    let reward = output(BLOCK_SUBSIDY + 1);
+    let bad = left.chain().mine_candidate(120, &reward, &[], 100_000);
+    let result = left.append_at(&bad.unwrap(), 120);
+    assert_eq!(result, Err(BlockError::Reward));
+    let next = branch_block(&right, 121, None);
+    assert!(left.append_at(&next, 121).is_err());
+    assert_eq!(left.chain().checkpoint(), previous);
+    assert_eq!(inventory(left.chain()), before);
+    assert_eq!(left.work(), right.work());
+    right.append_at(&next, 121).unwrap();
+    assert_eq!(left.compare(&right).work_order, Ordering::Less);
+}
+
+#[test]
+fn shorter_branch_has_more_work_and_independent_spend_history() {
+    use lolcoin_core::devnet::v2::branches::simulation::{Outcome, Simulation};
+    use num_bigint::BigUint;
+    use std::cmp::Ordering;
+
+    let mut slow = Branch::new().unwrap();
+    let mut fast = Branch::new().unwrap();
+    let mut archive = Vec::new();
+    let mut left = Vec::new();
+    let mut right = Vec::new();
+    for height in 1..=105 {
+        let time = height * 60;
+        let block = branch_block(&slow, time, None);
+        slow.append_at(&block, time).unwrap();
+        fast.append_at(&block, time).unwrap();
+        record(&mut archive, &block);
+        left.push(block.clone());
+        right.push(block);
+    }
+    assert_eq!(slow.compare(&fast).common_height, 105);
+    let coins = slow.chain().snapshot().coins;
+    let first = *coins.iter().find(|(_, c)| c.height == 1).unwrap().0;
+    let second = *coins.iter().find(|(_, c)| c.height == 2).unwrap().0;
+    let spend_first = payment(slow.chain(), first);
+    let spend_second = payment(fast.chain(), second);
+    for step in 1..=21 {
+        let time = 6300 + step * 60;
+        let tx = (step == 1).then_some(spend_first.as_slice());
+        let block = branch_block(&slow, time, tx);
+        slow.append_at(&block, time).unwrap();
+        left.push(block);
+    }
+
+    // Independent integer vectors for 1-second spacing after the common prefix.
+    let increments: [u32; 20] = [
+        256, 258, 261, 264, 267, 270, 274, 277, 280, 283, 286, 290, 293, 296, 300, 303, 307, 310,
+        314, 317,
+    ];
+    for (i, increment) in increments.into_iter().enumerate() {
+        let time = 6301 + i as u64;
+        let tx = (i == 0).then_some(spend_second.as_slice());
+        let block = branch_block(&fast, time, tx);
+        let before = fast.work().clone();
+        fast.append_at(&block, time).unwrap();
+        assert_eq!(fast.work() - &before, BigUint::from(increment));
+        record(&mut archive, &block);
+        right.push(block);
+    }
+    assert_eq!(slow.work(), &BigUint::from(32_256u32));
+    assert_eq!(fast.work(), &BigUint::from(32_586u32));
+    let fork = slow.compare(&fast);
+    assert_eq!(fork.common_height, 105);
+    assert_eq!((fork.left_blocks, fork.right_blocks), (21, 20));
+    assert_eq!(fork.work_order, Ordering::Less);
+    assert_eq!(fast.compare(&slow).work_order, Ordering::Greater);
+    let old = slow.chain().snapshot();
+    let new = fast.chain().snapshot();
+    assert_eq!((old.previous_mtp, new.previous_mtp), (7260, 6315));
+    assert!(!old.coins.contains_key(&first));
+    assert!(old.coins.contains_key(&second));
+    assert!(new.coins.contains_key(&first));
+    assert!(!new.coins.contains_key(&second));
+    let expected = fast.chain().checkpoint();
+    let replay = Chain::replay(&archive[..], expected, 7560).unwrap();
+    assert_eq!(inventory(&replay), inventory(fast.chain()));
+
+    // Simulate revalidation on a different tip without changing either branch.
+    let mut pool = Mempool::new(old, BLOCK_LIMIT);
+    let id = pool.admit(&spend_second).unwrap();
+    let removed = pool.refresh(new).unwrap();
+    let missing = PoolError::Invalid(Error::Missing);
+    assert_eq!(removed, vec![(id, missing)]);
+    assert_eq!(pool.used_bytes(), 0);
+    pool.admit(&spend_first).unwrap();
+
+    let parent = Transaction::decode(&spend_first).unwrap();
+    let link = OutPoint {
+        txid: parent.txid(slow.chain().snapshot().network).unwrap(),
+        index: 0,
+    };
+    let child = payment(slow.chain(), link);
+    let mut sim = Simulation::new(left.iter().map(Vec::as_slice), 7560, BLOCK_LIMIT).unwrap();
+    assert!(sim.enqueue(&[&child, &child]).is_err());
+    assert!(sim.pending().is_empty());
+    sim.enqueue(&[&child, &spend_second]).unwrap();
+    let pending = sim.pending().to_vec();
+
+    // The candidate already leads before its invalid final block.
+    let mut invalid = branch_block(&fast, 6361, None);
+    *invalid.last_mut().unwrap() ^= 1;
+    let bad = right.iter().map(Vec::as_slice).chain([invalid.as_slice()]);
+    assert_eq!(sim.consider(bad, 7560), Err(BlockError::Root));
+    assert_eq!(sim.active().chain().checkpoint(), slow.chain().checkpoint());
+    assert_eq!(inventory(sim.active().chain()), inventory(slow.chain()));
+    assert_eq!(sim.pending(), pending);
+
+    let result = sim.consider(right.iter().map(Vec::as_slice), 7560);
+    assert_eq!(result, Ok(Outcome::Switched(fork)));
+    assert_eq!(sim.active().chain().checkpoint(), expected);
+    assert_eq!(inventory(sim.active().chain()), inventory(&replay));
+    let restored = [spend_first, child.clone()];
+    assert_eq!(sim.pending(), restored);
+    let result = sim.consider(left.iter().map(Vec::as_slice), 7560);
+    assert_eq!(result, Ok(Outcome::Lighter));
+    assert_eq!(sim.pending(), restored);
+
+    // Switch back when the original branch overtakes the shorter one.
+    for time in [7620, 7680] {
+        let block = branch_block(&slow, time, None);
+        slow.append_at(&block, time).unwrap();
+        left.push(block);
+    }
+    let result = sim.consider(left.iter().map(Vec::as_slice), 7680);
+    assert_eq!(result, Ok(Outcome::Switched(fast.compare(&slow))));
+    assert_eq!(sim.active().chain().checkpoint(), slow.chain().checkpoint());
+    assert_eq!(inventory(sim.active().chain()), inventory(slow.chain()));
+    assert_eq!(sim.pending(), &[spend_second, child]);
 }

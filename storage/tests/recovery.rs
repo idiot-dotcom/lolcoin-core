@@ -1,4 +1,5 @@
 use ed25519_dalek::{Signer, SigningKey};
+use lolcoin_core::devnet::v2::branches::simulation::Outcome;
 use lolcoin_core::devnet::v2::Chain;
 use lolcoin_core::policy::{Locks, Policy, Proof};
 use lolcoin_core::policy_codec::Condition;
@@ -286,6 +287,71 @@ fn reject_changed_block_header_and_coin_without_repair() {
     }
 }
 
+type Blocks = Vec<Vec<u8>>;
+
+fn fork_histories() -> (Chain, Blocks, Chain, Blocks) {
+    let mut slow = Chain::new().unwrap();
+    let mut fast = Chain::new().unwrap();
+    let mut left = Vec::new();
+    for height in 1..=105 {
+        let block = candidate(&slow);
+        slow.append_at(&block, height * 60).unwrap();
+        fast.append_at(&block, height * 60).unwrap();
+        left.push(block);
+    }
+    let mut right = left.clone();
+    let view = slow.snapshot();
+    let source = *view.coins.iter().find(|(_, c)| c.height == 1).unwrap().0;
+    let (_, tx) = spend(view.network, source, BLOCK_SUBSIDY);
+    let reward = payout(BLOCK_SUBSIDY);
+    let first = slow.mine_candidate(6360, &reward, &[&tx], 100_000).unwrap();
+    slow.append_at(&first, 6360).unwrap();
+    left.push(first);
+    for height in 107..=126 {
+        let block = candidate(&slow);
+        slow.append_at(&block, height * 60).unwrap();
+        left.push(block);
+    }
+    for time in 6301..=6320 {
+        let block = fast.mine_candidate(time, &reward, &[], 100_000).unwrap();
+        fast.append_at(&block, time).unwrap();
+        right.push(block);
+    }
+    (slow, left, fast, right)
+}
+
+#[test]
+fn shorter_fork_restores_spent_coin_and_removes_stale_records() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("state");
+    let (slow, left, fast, mut right) = fork_histories();
+    let mut store = JournaledStore::create(&path).unwrap();
+    for block in &left {
+        store.append_at(block, 7560).unwrap();
+    }
+    let view = fast.snapshot();
+    let source = view.coins.iter().find(|(_, c)| c.height == 1).unwrap().0;
+    assert!(!store.chain().snapshot().coins.contains_key(source));
+    right.push(vec![0]);
+    assert!(matches!(store.consider(&right, 7560), Err(Error::Block(_))));
+    right.pop();
+    assert_eq!(store.chain().checkpoint(), slow.checkpoint());
+    drop(store);
+    let (mut store, status) = JournaledStore::open(&path, 7560).unwrap();
+    assert_eq!(status, Recovery::Clean);
+    let Outcome::Switched(fork) = store.consider(&right, 7560).unwrap() else {
+        panic!("shorter heavier history must win");
+    };
+    assert_eq!(fork.common_height, 105);
+    assert_eq!(store.consider(&left, 7560).unwrap(), Outcome::Lighter);
+    assert_eq!(store.consider(&right, 7560).unwrap(), Outcome::Equal);
+    drop(store);
+    let (store, status) = JournaledStore::open(&path, 7560).unwrap();
+    assert_eq!(status, Recovery::Clean);
+    assert_eq!(store.chain().checkpoint(), fast.checkpoint());
+    assert!(store.chain().snapshot().coins.contains_key(source));
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 #[ignore = "run by the separately linked WAL fault job"]
@@ -296,12 +362,24 @@ fn wal_sync_boundary() {
     const CASE: &str = "LOLCOIN_WAL_CASE";
     if let Ok(mode) = std::env::var(CASE) {
         let mut store = JournaledStore::create(Path::new("state")).unwrap();
-        let first = candidate(store.chain());
-        store.append_at(&first, 60).unwrap();
+        let switch = std::env::var_os("LOLCOIN_SWITCH").is_some();
+        let (left, right) = if switch {
+            let (_, left, _, right) = fork_histories();
+            (left, right)
+        } else {
+            (vec![candidate(store.chain())], Vec::new())
+        };
+        for block in left {
+            store.append_at(&block, 7560).unwrap();
+        }
         let before = store.chain().checkpoint();
         let second = candidate(store.chain());
         std::fs::write("armed", b"").unwrap();
-        let result = store.append_at(&second, 120);
+        let result = if switch {
+            store.consider(&right, 7560).map(|_| ())
+        } else {
+            store.append_at(&second, 120).map(|_| ())
+        };
         let exit_code = match mode.as_str() {
             "io" => 83,
             "confirm-io" => 87,
@@ -309,7 +387,12 @@ fn wal_sync_boundary() {
         };
         assert!(matches!(result, Err(Error::Database(_))));
         assert_eq!(store.chain().checkpoint(), before);
-        assert_eq!(store.chain().snapshot().coins.len(), 1);
+        if switch {
+            let retry = store.consider(&right, 7560);
+            assert!(matches!(retry, Err(Error::ReopenRequired)));
+        } else {
+            assert_eq!(store.chain().snapshot().coins.len(), 1);
+        }
         let retry = store.append_at(&second, 120);
         assert!(matches!(retry, Err(Error::ReopenRequired)));
         std::process::exit(exit_code);
@@ -332,51 +415,63 @@ fn wal_sync_boundary() {
         ("confirm-after", 86),
         ("confirm-io", 87),
     ];
-    for (mode, code) in cases {
-        let root = tempfile::tempdir().unwrap();
-        let status = Command::new(std::env::current_exe().unwrap())
-            .current_dir(root.path())
-            .env(CASE, mode)
-            .args(["--ignored", "--exact", "wal_sync_boundary"])
-            .status()
-            .unwrap();
-        assert_eq!(status.code(), Some(code), "mode={mode}");
-        let path = root.path().join("state");
-        let (recovered, outcome) = JournaledStore::open(&path, 120).unwrap();
-        let checkpoint = recovered.chain().checkpoint();
-        match outcome {
-            Recovery::NotApplied => assert_eq!(checkpoint, before),
-            Recovery::Applied => assert_eq!(checkpoint, after),
-            Recovery::Clean => assert!(mode.starts_with("confirm-")),
-        }
-        if mode.starts_with("confirm-") {
-            // The main batch has already synced. Do not roll back even on EIO.
-            assert_eq!(checkpoint, after);
-            if mode == "confirm-after" {
-                assert_eq!(outcome, Recovery::Clean);
+    let (slow, _, fast, _) = fork_histories();
+    let histories = [
+        (false, before, after),
+        (true, slow.checkpoint(), fast.checkpoint()),
+    ];
+    for (switch, before, after) in histories {
+        for (mode, code) in cases {
+            let root = tempfile::tempdir().unwrap();
+            let mut child = Command::new(std::env::current_exe().unwrap());
+            child.env_remove("LOLCOIN_SWITCH");
+            if switch {
+                child.env("LOLCOIN_SWITCH", "1");
             }
+            let status = child
+                .current_dir(root.path())
+                .env(CASE, mode)
+                .args(["--ignored", "--exact", "wal_sync_boundary"])
+                .status()
+                .unwrap();
+            assert_eq!(status.code(), Some(code), "mode={mode}");
+            let path = root.path().join("state");
+            let (recovered, outcome) = JournaledStore::open(&path, 7560).unwrap();
+            let checkpoint = recovered.chain().checkpoint();
+            match outcome {
+                Recovery::NotApplied => assert_eq!(checkpoint, before),
+                Recovery::Applied => assert_eq!(checkpoint, after),
+                Recovery::Clean => assert!(mode.starts_with("confirm-")),
+            }
+            if mode.starts_with("confirm-") {
+                // The main batch has already synced. Do not roll back even on EIO.
+                assert_eq!(checkpoint, after);
+                if mode == "confirm-after" {
+                    assert_eq!(outcome, Recovery::Clean);
+                }
+            }
+            if mode == "after" {
+                assert_eq!(outcome, Recovery::Applied);
+            }
+            if mode == "intent" {
+                assert_eq!(outcome, Recovery::NotApplied);
+            }
+            let height = checkpoint.height;
+            assert_eq!(recovered.chain().snapshot().coins.len() as u64, height);
+            drop(recovered);
+            let (mut reopened, status) = JournaledStore::open(&path, 7560).unwrap();
+            assert_eq!(status, Recovery::Clean);
+            assert_eq!(reopened.chain().checkpoint(), checkpoint);
+            let next = candidate(reopened.chain());
+            reopened.append_at(&next, 7680).unwrap();
+            let extended = reopened.chain().checkpoint();
+            assert_eq!(extended.height, height + 1);
+            drop(reopened);
+            let (final_store, status) = JournaledStore::open(&path, 7680).unwrap();
+            assert_eq!(status, Recovery::Clean);
+            assert_eq!(final_store.chain().checkpoint(), extended);
+            eprintln!("wal switch={switch} case={mode} outcome={outcome:?} height={height}");
         }
-        if mode == "after" {
-            assert_eq!(outcome, Recovery::Applied);
-        }
-        if mode == "intent" {
-            assert_eq!(outcome, Recovery::NotApplied);
-        }
-        let height = checkpoint.height;
-        assert_eq!(recovered.chain().snapshot().coins.len() as u64, height);
-        drop(recovered);
-        let (mut reopened, status) = JournaledStore::open(&path, 120).unwrap();
-        assert_eq!(status, Recovery::Clean);
-        assert_eq!(reopened.chain().checkpoint(), checkpoint);
-        let next = candidate(reopened.chain());
-        reopened.append_at(&next, 180).unwrap();
-        let extended = reopened.chain().checkpoint();
-        assert_eq!(extended.height, height + 1);
-        drop(reopened);
-        let (final_store, status) = JournaledStore::open(&path, 180).unwrap();
-        assert_eq!(status, Recovery::Clean);
-        assert_eq!(final_store.chain().checkpoint(), extended);
-        eprintln!("wal case={mode} outcome={outcome:?} height={height}");
     }
 }
 

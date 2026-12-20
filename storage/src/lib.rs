@@ -2,6 +2,7 @@
 //! Experimental single-writer storage for the isolated draft v2 chain.
 
 mod journal;
+mod switch;
 
 pub use journal::{JournaledStore, Recovery};
 

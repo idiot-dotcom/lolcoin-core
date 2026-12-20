@@ -14,8 +14,8 @@ pub enum Recovery {
 }
 
 pub struct JournaledStore {
-    store: Store,
-    journal: DB,
+    pub(super) store: Store,
+    pub(super) journal: DB,
 }
 
 pub(super) fn successor(before: Checkpoint, hash: [u8; 32]) -> Result<Checkpoint, Error> {
@@ -39,10 +39,27 @@ pub(super) fn save(db: &DB, before: Checkpoint, pending: Option<[u8; 32]>) -> Re
     write(db, batch)
 }
 
-fn load(db: &DB) -> Result<(Checkpoint, Option<[u8; 32]>), Error> {
+pub(super) fn switching(db: &DB, before: Checkpoint, after: Checkpoint) -> Result<(), Error> {
+    let mut bytes = vec![2];
+    bytes.extend(before.network);
+    bytes.extend(tip(before.height, &before.tip));
+    bytes.extend(tip(after.height, &after.tip));
+    let mut batch = WriteBatch::default();
+    batch.put(RECORD, bytes);
+    write(db, batch)
+}
+
+enum Intent {
+    Clean,
+    Append(Checkpoint),
+    Switch(Checkpoint),
+}
+
+fn load(db: &DB) -> Result<(Checkpoint, Intent), Error> {
     let data = db.get(RECORD)?.ok_or(Error::Inconsistent)?;
     let (tag, data) = data.split_first().ok_or(Error::Inconsistent)?;
-    if !matches!((*tag, data.len()), (0, 72) | (1, 104)) {
+    let shape = (*tag, data.len());
+    if !matches!(shape, (0, 72) | (1, 104) | (2, 112)) {
         return Err(Error::Inconsistent);
     }
     let before = Checkpoint {
@@ -50,7 +67,22 @@ fn load(db: &DB) -> Result<(Checkpoint, Option<[u8; 32]>), Error> {
         height: u64::from_be_bytes(data[32..40].try_into().unwrap()),
         tip: data[40..72].try_into().unwrap(),
     };
-    let pending = (data.len() == 104).then(|| data[72..].try_into().unwrap());
+    let pending = match *tag {
+        0 => Intent::Clean,
+        1 => Intent::Append(successor(before, data[72..].try_into().unwrap())?),
+        _ => {
+            let height = u64::from_be_bytes(data[72..80].try_into().unwrap());
+            let after = Checkpoint {
+                network: before.network,
+                height,
+                tip: data[80..].try_into().unwrap(),
+            };
+            if height == 0 || after.tip == before.tip {
+                return Err(Error::Inconsistent);
+            }
+            Intent::Switch(after)
+        }
+    };
     Ok((before, pending))
 }
 
@@ -74,9 +106,8 @@ impl JournaledStore {
         let (before, pending) = load(&journal)?;
         let db = DB::open(&options, root.join("db"))?;
         let (expected, outcome) = match pending {
-            None => (before, Recovery::Clean),
-            Some(hash) => {
-                let after = successor(before, hash)?;
+            Intent::Clean => (before, Recovery::Clean),
+            Intent::Append(after) | Intent::Switch(after) => {
                 let actual = db.get(b"tip")?.ok_or(Error::Inconsistent)?;
                 if actual == tip(before.height, &before.tip) {
                     (before, Recovery::NotApplied)
@@ -88,10 +119,11 @@ impl JournaledStore {
             }
         };
         let store = Store::verify(db, expected, now, TRACKED)?;
-        if outcome == Recovery::Applied && store.chain().tip().previous_hash != before.tip {
+        let appended = matches!(pending, Intent::Append(_)) && outcome == Recovery::Applied;
+        if appended && store.chain().tip().previous_hash != before.tip {
             return Err(Error::Inconsistent);
         }
-        if pending.is_some() {
+        if outcome != Recovery::Clean {
             // Keep the intent intact on validation or flush failure.
             store.db.flush()?;
             save(&journal, expected, None)?;

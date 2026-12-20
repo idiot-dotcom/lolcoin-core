@@ -117,3 +117,10 @@ path = "fuzz_targets/replay_v2.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "branches_v2"
+path = "fuzz_targets/branches_v2.rs"
+test = false
+doc = false
+bench = false
