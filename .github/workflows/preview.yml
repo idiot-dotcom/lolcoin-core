@@ -1,0 +1,28 @@
+name: Address and genesis preview
+on:
+  push:
+    branches: [build/address-preview]
+permissions:
+  contents: read
+defaults:
+  run:
+    working-directory: wallet
+jobs:
+  vectors:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+          cp ../Cargo.lock .
+          cargo +1.100.1 fmt
+          cargo +1.100.1 metadata --format-version 1 >/dev/null
+          for f in Cargo.lock src/main.rs examples/genesis_preview.rs; do
+            base64 -w 3000 "$f" | sed "s|^|OUT:$f:|"
+          done
+          cargo +1.100.1 clippy --locked --all-targets -- -D warnings
+          cargo +1.100.1 test --locked
+          cargo +1.100.1 run --locked --example genesis_preview
+          cargo +1.100.1 run --locked -- encode d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a
