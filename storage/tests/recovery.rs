@@ -339,10 +339,17 @@ fn shorter_fork_restores_spent_coin_and_removes_stale_records() {
     drop(store);
     let (mut store, status) = JournaledStore::open(&path, 7560).unwrap();
     assert_eq!(status, Recovery::Clean);
-    let Outcome::Switched(fork) = store.consider(&right, 7560).unwrap() else {
+    let mut pending = Vec::new();
+    let change = store.consider_with_pool(&right, 7560, &mut pending, 1_000_000);
+    let Outcome::Switched(fork) = change.unwrap() else {
         panic!("shorter heavier history must win");
     };
     assert_eq!(fork.common_height, 105);
+    let (_, detached) = spend(view.network, *source, BLOCK_SUBSIDY);
+    assert_eq!(pending, vec![detached]);
+    assert_eq!(store.block(105).unwrap(), left[104]);
+    assert_eq!(store.block(106).unwrap(), right[105]);
+    assert!(store.block(126).is_err());
     assert_eq!(store.consider(&left, 7560).unwrap(), Outcome::Lighter);
     assert_eq!(store.consider(&right, 7560).unwrap(), Outcome::Equal);
     drop(store);

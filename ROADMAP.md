@@ -33,11 +33,14 @@
 - [x] [Независимый блок v2 на высоте 106](tests/block_v2_vectors.py) и тест подписей разных сетей / Independent Python and OpenSSL block vector and signing-domain isolation tests
 - [x] [Повторная проверка истории v2](docs/V2_REPLAY.md) из конечного потока в памяти / Rebuild draft v2 state from a finite block stream
 - [x] [Фаззинг повторной проверки](fuzz/fuzz_targets/replay_v2.rs) и проверка обрыва файла после остановки процесса / Replay fuzzing and interrupted file fixture
-- [ ] [#36 — сравнение веток](docs/BRANCH_WORK.md) и эксперимент смены ветки в RocksDB / Local branch switch experiment in RocksDB, no activation
-- [ ] [RocksDB #32](storage/README.md) — атомарная запись, восстановление после сбоя и проверка на диске / Atomic persistence, crash recovery and disk tests
+- [x] [#36 — сравнение веток](docs/BRANCH_WORK.md) и эксперимент смены ветки в RocksDB / Local branch switch experiment in RocksDB, no activation
+- [x] [RocksDB #32](storage/README.md) — атомарная запись, восстановление после сбоя и проверка на диске / Atomic persistence, crash recovery and disk tests
 - [ ] [Полные блоки v2](docs/WIRE_V2.md) — проверка прототипа и согласование активации / Test isolated full blocks and review activation (#25)
 - [ ] Согласовать активацию и подключение к Chain / Review activation and integrate with Chain
-- [ ] Долговременное хранение и сетевой запуск / Persistent storage and network deployment
+- [x] [Локальный узел и CLI](storage/LAB.md) — RocksDB, тестовые переводы и импорт истории / Local node, demo payments and bounded history import
+- [ ] libp2p — обнаружение, обмен блоками и переводами, три процесса / Discovery, block and transfer exchange, three peers
+- [ ] Отдельный Genesis v2, домен подписи и испытание на нескольких компьютерах / Independent v2 genesis, signing domain and multi-host trials
+- [ ] Адреса Bech32m, HD-кошелёк и резервные копии / Addresses, HD wallet and backup
 - [ ] Интеграция, регрессия и ретест открытых дефектов / Integration, regression and defect retests
 
 [src/policy.rs](src/policy.rs) принимает ровно M подписей по возрастающим индексам из N отсортированных уникальных ключей. Высота и MTP предыдущей цепочки проверяются включительно, зрелость награды дополнительно. Это эксперимент. Контекст можно получить из Chain и Mempool для следующего блока. Формат v1 не изменён.
@@ -59,6 +62,6 @@ The standalone experiment requires exactly M signatures in increasing index orde
 | 8 | Devnet, Testnet, нагрузка, независимый аудит и проверка экономики | Devnet, testnet, load testing, independent audit and economic review |
 | 9 | Запуск Mainnet и постепенная децентрализация | Mainnet launch and gradual decentralization |
 
-Открытые критические дефекты блокируют переход к следующему этапу. Награды Devnet существуют только в локальной памяти.
+Открытые критические дефекты блокируют переход к следующему этапу. Локальные тестовые монеты не переносятся в другие сети.
 
-Open critical defects block progression. Devnet rewards exist only in memory.
+Open critical defects block progression. Local demo rewards never migrate to other networks.

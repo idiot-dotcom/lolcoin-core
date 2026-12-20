@@ -1,6 +1,8 @@
 name: Rust CI
 on:
   push:
+    branches: [main]
+  workflow_dispatch:
   pull_request:
 permissions:
   contents: read
@@ -21,23 +23,10 @@ jobs:
         run: |
           set -o pipefail
           cargo +1.100.1 test --locked --test wire -- --exact wire_vectors --nocapture | python3 tests/wire_vectors.py
-      - name: Devnet load test
-        timeout-minutes: 5
+      - name: Exact size boundaries for v1 and v2
         run: |
-          cargo +1.100.1 test --locked --release --test chain_load --no-run
-          for case in validates_one_hundred_thousand_headers million_headers_with_periodic_revalidation; do
-            /usr/bin/time -v cargo +1.100.1 test --locked --release --test chain_load -- --ignored --exact "$case" --nocapture
-          done
-      - name: Signed Devnet v1 blocks and exact size boundary
-        timeout-minutes: 5
-        run: |
-          cargo +1.100.1 test --locked --release --test devnet_issuance --no-run
-          /usr/bin/time -v cargo +1.100.1 test --locked --release --test devnet_issuance -- --ignored --nocapture --test-threads=1
-      - name: Signed draft v2 blocks
-        timeout-minutes: 5
-        run: |
-          cargo +1.100.1 test --locked --release --test utxo_v2 -- --ignored --exact signed_v2_load --nocapture
-          cargo +1.100.1 test --locked --release --test utxo_v2 -- --ignored --exact signed_v2_block_size_boundary --nocapture
+          cargo +1.100.1 test --locked --release --test devnet_issuance -- --ignored --exact exact_million_byte_block
+          cargo +1.100.1 test --locked --release --test utxo_v2 -- --ignored --exact signed_v2_block_size_boundary
   windows:
     runs-on: windows-2022
     timeout-minutes: 15

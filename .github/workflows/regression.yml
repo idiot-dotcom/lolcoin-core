@@ -1,0 +1,60 @@
+name: Devnet regression
+on:
+  schedule:
+    - cron: '17 2 * * 2,5'
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  load:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - name: Devnet load test
+        timeout-minutes: 5
+        run: |
+          cargo +1.100.1 test --locked --release --test chain_load --no-run
+          for case in validates_one_hundred_thousand_headers million_headers_with_periodic_revalidation; do
+            /usr/bin/time -v cargo +1.100.1 test --locked --release --test chain_load -- --ignored --exact "$case" --nocapture
+          done
+      - name: Signed Devnet v1 blocks
+        timeout-minutes: 5
+        run: |
+          cargo +1.100.1 test --locked --release --test devnet_issuance --no-run
+          /usr/bin/time -v cargo +1.100.1 test --locked --release --test devnet_issuance -- --ignored --exact signed_blocks_conserve_value --nocapture
+      - name: Signed draft v2 blocks
+        timeout-minutes: 5
+        run: |
+          cargo +1.100.1 test --locked --release --test utxo_v2 -- --ignored --exact signed_v2_load --nocapture
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install nightly-2026-12-16 --profile minimal
+      - run: cargo install cargo-fuzz --version 0.13.2 --locked
+      - run: cargo +nightly-2026-12-16 fuzz run difficulty -- -max_total_time=30 -max_len=96
+      - run: cargo +nightly-2026-12-16 fuzz run admission -- -max_total_time=30 -max_len=25
+      - run: cargo +nightly-2026-12-16 fuzz run header_admission -- -max_total_time=30 -max_len=25
+      - run: cargo +nightly-2026-12-16 fuzz run history -- -max_total_time=30 -max_len=26
+      - run: cargo +nightly-2026-12-16 fuzz run transfer -- -max_total_time=30 -max_len=40
+      - run: cargo +nightly-2026-12-16 fuzz run transfer_batch -- -max_total_time=30 -max_len=8
+      - run: cargo +nightly-2026-12-16 fuzz run wire -- -max_total_time=30 -max_len=4096
+      - run: cargo +nightly-2026-12-16 fuzz run mempool -- -max_total_time=30 -max_len=17
+      - run: cargo +nightly-2026-12-16 fuzz run policy -- -max_total_time=30 -max_len=12
+      - run: cargo +nightly-2026-12-16 fuzz run policy_codec -- -max_total_time=30 -max_len=532
+      - run: cargo +nightly-2026-12-16 fuzz run policy_signing -- -max_total_time=30 -max_len=32
+      - run: cargo +nightly-2026-12-16 fuzz run wire_v2 -- -max_total_time=30 -max_len=4608
+      - run: cargo +nightly-2026-12-16 fuzz run utxo_v2 -- -max_total_time=30 -max_len=25
+      - run: cargo +nightly-2026-12-16 fuzz run block_v2 -- -max_total_time=30 -max_len=4096
+      - run: cargo +nightly-2026-12-16 fuzz run replay_v2 -- -max_total_time=30 -max_len=3
+      - run: cargo +nightly-2026-12-16 fuzz run branches_v2 -- -max_total_time=30 -max_len=3
+      - run: git diff --exit-code -- Cargo.lock fuzz/Cargo.lock

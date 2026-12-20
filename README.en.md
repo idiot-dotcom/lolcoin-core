@@ -2,7 +2,7 @@
 
 [Русский](README.md)
 
-Devnet v1 validates blocks with transfers and rewards in memory. The legacy prototype validates headers only. Storage, P2P, fork choice and wallet support are pending. Test LOL do not migrate to mainnet.
+Devnet v1 validates blocks with transfers and rewards in memory. The legacy prototype validates headers only. The [local v2 demo](storage/LAB.md) provides a CLI, RocksDB recovery and branch switching. Keys are public. No network activation. Test LOL do not migrate to mainnet.
 
 ## Run checks
 
