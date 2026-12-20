@@ -1,0 +1,62 @@
+name: Storage
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'storage/**'
+      - 'Cargo.*'
+      - '.github/workflows/storage.yml'
+  workflow_dispatch:
+  schedule:
+    - cron: '27 2 * * 5'
+permissions:
+  contents: read
+defaults:
+  run:
+    working-directory: storage
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+      - name: Locate libclang on Windows
+        if: runner.os == 'Windows'
+        run: |
+          $llvm = Join-Path $env:ProgramFiles 'LLVM\bin'
+          if (!(Test-Path (Join-Path $llvm 'libclang.dll'))) { throw 'Missing libclang' }
+          "LIBCLANG_PATH=$llvm" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - run: cargo +1.100.1 fmt --all -- --check
+      - run: cargo +1.100.1 clippy --release --locked --all-targets -- -D warnings
+      - name: Storage integrity and recovery
+        if: github.event_name == 'pull_request' && github.base_ref != 'main'
+        run: cargo +1.100.1 test --locked --release --all-targets -- --skip reopen_ten_thousand_dependent_spends --nocapture
+      - name: Full storage regression including 10000 spends
+        if: github.event_name != 'pull_request' || github.base_ref == 'main'
+        run: cargo +1.100.1 test --locked --release --all-targets -- --nocapture
+      - run: cargo +1.100.1 build --release --locked --bin lolcoin-node
+      - run: python tests/cli.py
+      - name: Debug regression
+        if: github.event_name != 'pull_request'
+        run: cargo +1.100.1 test --locked --all-targets -- --nocapture
+      - name: Interrupt synchronous WAL commit (test binary only)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cc -Wall -Wextra -Werror -c tests/wal_fault.c -o "$RUNNER_TEMP/wal_fault.o"
+          cargo +1.100.1 rustc --locked --release --test recovery --message-format=json -- \
+            -C link-arg="$RUNNER_TEMP/wal_fault.o" \
+            -C link-arg=-Wl,--wrap=fdatasync -C link-arg=-Wl,--wrap=fsync \
+            > "$RUNNER_TEMP/wal-build.jsonl"
+          exe=$(jq -r 'select(.target.name=="recovery" and .executable!=null) | .executable' "$RUNNER_TEMP/wal-build.jsonl")
+          test -x "$exe"
+          "$exe" --ignored --exact wal_sync_boundary --nocapture | tee "$RUNNER_TEMP/wal-result"
+          grep -F '1 passed; 0 failed' "$RUNNER_TEMP/wal-result"

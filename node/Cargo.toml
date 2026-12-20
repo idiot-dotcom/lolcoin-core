@@ -1,0 +1,16 @@
+[package]
+name = "lolcoin-node"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT"
+
+[dependencies]
+lolcoin-storage = { path = "../storage" }
+libp2p = { version = "=0.57.1", default-features = false, features = ["tokio", "tcp", "noise", "yamux", "request-response", "cbor", "ed25519", "macros"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "io-util", "io-std", "signal", "sync"] }
+serde = { version = "1", features = ["derive"] }
+serde_bytes = "0.11"
+
+[profile.dev]
+debug = 0

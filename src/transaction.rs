@@ -3,6 +3,12 @@
 use crate::block::HASH_SIZE;
 use std::collections::HashSet;
 
+pub const MAX_TRANSACTION_SIZE: u128 = 1_000_000;
+
+pub(crate) fn estimated_wire_size(input_count: usize, output_count: usize) -> u128 {
+    13u128 + 100 * input_count as u128 + 41 * output_count as u128
+}
+
 /// Ссылка на конкретный выход предыдущей транзакции.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct OutPoint {
@@ -38,6 +44,7 @@ pub enum TransactionError {
     EmptyOutputs,
     DuplicateInput,
     AmountOverflow,
+    TooLarge,
 }
 
 impl Transaction {
@@ -51,6 +58,13 @@ impl Transaction {
         }
         if self.outputs.is_empty() {
             return Err(TransactionError::EmptyOutputs);
+        }
+
+        u32::try_from(self.inputs.len()).map_err(|_| TransactionError::TooLarge)?;
+        u32::try_from(self.outputs.len()).map_err(|_| TransactionError::TooLarge)?;
+        // Ограничиваем работу до HashSet и проверки авторизации.
+        if estimated_wire_size(self.inputs.len(), self.outputs.len()) > MAX_TRANSACTION_SIZE {
+            return Err(TransactionError::TooLarge);
         }
 
         // Один выход нельзя указать дважды в одной транзакции.
@@ -118,6 +132,13 @@ mod tests {
         let mut tx = sample();
         tx.outputs.clear();
         assert_eq!(tx.validate_structure(), Err(TransactionError::EmptyOutputs));
+    }
+
+    #[test]
+    fn rejects_oversized_transaction_before_full_validation() {
+        let mut tx = sample();
+        tx.outputs = vec![TxOutput { amount: 1 }; 25_000];
+        assert_eq!(tx.validate_structure(), Err(TransactionError::TooLarge));
     }
 
     #[test]

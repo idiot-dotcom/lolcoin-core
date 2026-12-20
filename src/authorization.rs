@@ -1,7 +1,13 @@
 //! Черновой формат подписи Devnet. Не является валидатором UTXO.
 
 use crate::signature::verify_signature;
-use crate::transaction::{Transaction, TransactionError};
+use crate::transaction::{
+    estimated_wire_size, Transaction, TransactionError, MAX_TRANSACTION_SIZE,
+};
+use sha2::{Digest, Sha256};
+
+const BODY_DOMAIN: &[u8] = b"LOLCOIN/TX-BODY/V1";
+const SIGN_DOMAIN: &[u8] = b"LOLCOIN/TX-SIGN/V1";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthorizationError {
@@ -9,6 +15,7 @@ pub enum AuthorizationError {
     InvalidInputIndex,
     InvalidOutputKeys,
     TooManyElements,
+    TooLarge,
     InvalidSignature,
 }
 
@@ -19,8 +26,70 @@ pub struct SigningOutput {
     pub public_key: [u8; 32],
 }
 
-/// Ключи выходов передаются отдельно до изменения модели Transaction.
-/// Вызывающий код обязан связать их с фактическими выходами.
+/// Строит каноническое тело v1. Ключи выходов должны соответствовать TxOutput.
+pub fn canonical_body(
+    tx: &Transaction,
+    output_keys: &[[u8; 32]],
+) -> Result<Vec<u8>, AuthorizationError> {
+    let input_count =
+        u32::try_from(tx.inputs.len()).map_err(|_| AuthorizationError::TooManyElements)?;
+    let output_count =
+        u32::try_from(tx.outputs.len()).map_err(|_| AuthorizationError::TooManyElements)?;
+    if output_keys.len() != tx.outputs.len() {
+        return Err(AuthorizationError::InvalidOutputKeys);
+    }
+
+    // Проверяем лимит до обхода входов и создания HashSet в validate_structure.
+    if estimated_wire_size(tx.inputs.len(), tx.outputs.len()) > MAX_TRANSACTION_SIZE {
+        return Err(AuthorizationError::TooLarge);
+    }
+    tx.validate_structure()
+        .map_err(AuthorizationError::Structure)?;
+
+    let mut body = Vec::with_capacity(13 + 36 * tx.inputs.len() + 41 * tx.outputs.len());
+    body.extend_from_slice(&tx.version.to_be_bytes());
+    body.push(0);
+    body.extend_from_slice(&input_count.to_be_bytes());
+    for input in &tx.inputs {
+        body.extend_from_slice(&input.previous_output.transaction_id);
+        body.extend_from_slice(&input.previous_output.output_index.to_be_bytes());
+    }
+    body.extend_from_slice(&output_count.to_be_bytes());
+    for (output, key) in tx.outputs.iter().zip(output_keys) {
+        body.extend_from_slice(&output.amount.to_be_bytes());
+        body.push(1);
+        body.extend_from_slice(key);
+    }
+    Ok(body)
+}
+
+/// Вычисляет сетевой commitment тела; подписи в него не входят.
+pub(crate) fn hash_body_commitment(network: &[u8; 32], body: &[u8]) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    hash.update(BODY_DOMAIN);
+    hash.update(network);
+    hash.update(body);
+    hash.finalize().into()
+}
+
+pub(crate) fn signature_message_for_commitment(
+    network: &[u8; 32],
+    commitment: &[u8; 32],
+    input_index: u32,
+    previous: &SigningOutput,
+) -> Vec<u8> {
+    let mut message = Vec::with_capacity(SIGN_DOMAIN.len() + 32 + 32 + 4 + 8 + 1 + 32);
+    message.extend_from_slice(SIGN_DOMAIN);
+    message.extend_from_slice(network);
+    message.extend_from_slice(commitment);
+    message.extend_from_slice(&input_index.to_be_bytes());
+    message.extend_from_slice(&previous.amount.to_be_bytes());
+    message.push(1);
+    message.extend_from_slice(&previous.public_key);
+    message
+}
+
+/// Строит короткое подписываемое сообщение: общий commitment и контекст UTXO.
 pub fn signing_message(
     tx: &Transaction,
     network: &[u8; 32],
@@ -28,41 +97,22 @@ pub fn signing_message(
     input_index: u32,
     previous: &SigningOutput,
 ) -> Result<Vec<u8>, AuthorizationError> {
-    tx.validate_structure()
-        .map_err(AuthorizationError::Structure)?;
-    if input_index as usize >= tx.inputs.len() {
+    if usize::try_from(input_index).map_err(|_| AuthorizationError::InvalidInputIndex)?
+        >= tx.inputs.len()
+    {
         return Err(AuthorizationError::InvalidInputIndex);
     }
-    if output_keys.len() != tx.outputs.len() {
-        return Err(AuthorizationError::InvalidOutputKeys);
-    }
-    let inputs = u32::try_from(tx.inputs.len()).map_err(|_| AuthorizationError::TooManyElements)?;
-    let outputs =
-        u32::try_from(tx.outputs.len()).map_err(|_| AuthorizationError::TooManyElements)?;
-
-    // Фиксированные размеры и счётчики исключают неоднозначное кодирование.
-    let mut message = b"LOLCOIN/TX-SIGN/V1".to_vec();
-    message.extend_from_slice(network);
-    message.extend_from_slice(&tx.version.to_be_bytes());
-    message.extend_from_slice(&inputs.to_be_bytes());
-    for input in &tx.inputs {
-        message.extend_from_slice(&input.previous_output.transaction_id);
-        message.extend_from_slice(&input.previous_output.output_index.to_be_bytes());
-    }
-    message.extend_from_slice(&outputs.to_be_bytes());
-    for (output, key) in tx.outputs.iter().zip(output_keys) {
-        message.extend_from_slice(&output.amount.to_be_bytes());
-        message.push(1);
-        message.extend_from_slice(key);
-    }
-    message.extend_from_slice(&input_index.to_be_bytes());
-    message.extend_from_slice(&previous.amount.to_be_bytes());
-    message.push(1);
-    message.extend_from_slice(&previous.public_key);
-    Ok(message)
+    let body = canonical_body(tx, output_keys)?;
+    let commitment = hash_body_commitment(network, &body);
+    Ok(signature_message_for_commitment(
+        network,
+        &commitment,
+        input_index,
+        previous,
+    ))
 }
 
-/// Проверяет один вход, но не наличие UTXO и не баланс транзакции.
+/// Проверяет одну подпись; наличие и баланс UTXO проверяются отдельно.
 pub fn verify_input(
     tx: &Transaction,
     network: &[u8; 32],
@@ -90,11 +140,26 @@ mod tests {
             inputs: vec![TxInput {
                 previous_output: OutPoint {
                     transaction_id: [1; 32],
-                    output_index: 0,
+                    output_index: 2,
                 },
             }],
-            outputs: vec![TxOutput { amount: 40 }],
+            outputs: vec![TxOutput { amount: 5 }],
         }
+    }
+
+    #[test]
+    fn canonical_body_matches_big_endian_vector() {
+        let expected = [
+            vec![0, 0, 0, 1, 0, 0, 0, 0, 1],
+            vec![1; 32],
+            vec![0, 0, 0, 2, 0, 0, 0, 1],
+            vec![0, 0, 0, 0, 0, 0, 0, 5, 1],
+            vec![4; 32],
+        ]
+        .concat();
+        let body = canonical_body(&sample(), &[[4; 32]]).unwrap();
+        assert_eq!(body, expected);
+        assert_eq!(body.len(), 90);
     }
 
     #[test]
@@ -126,6 +191,45 @@ mod tests {
             verify_input(&tx, &network, &recipients, 0, &previous, &signature),
             Err(AuthorizationError::InvalidSignature)
         );
+    }
+
+    #[test]
+    fn each_input_gets_a_distinct_signature_message() {
+        let key = SigningKey::from_bytes(&[7; 32]);
+        let previous = SigningOutput {
+            amount: 50,
+            public_key: key.verifying_key().to_bytes(),
+        };
+        let mut tx = sample();
+        tx.inputs.push(TxInput {
+            previous_output: OutPoint {
+                transaction_id: [2; 32],
+                output_index: 0,
+            },
+        });
+        let recipients = [[4; 32]];
+        let first = signing_message(&tx, &[2; 32], &recipients, 0, &previous).unwrap();
+        let second = signing_message(&tx, &[2; 32], &recipients, 1, &previous).unwrap();
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn signing_message_matches_independent_field_vector() {
+        let previous = SigningOutput {
+            amount: 0x0102_0304_0506_0708,
+            public_key: [4; 32],
+        };
+        let message = signature_message_for_commitment(&[2; 32], &[3; 32], 0x090a_0b0c, &previous);
+        let mut expected = b"LOLCOIN/TX-SIGN/V1".to_vec();
+        expected.extend_from_slice(&[2; 32]);
+        expected.extend_from_slice(&[3; 32]);
+        expected.extend_from_slice(&[9, 10, 11, 12]);
+        expected.extend_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
+        expected.push(1);
+        expected.extend_from_slice(&[4; 32]);
+
+        assert_eq!(message, expected);
+        assert_eq!(message.len(), 127);
     }
 
     #[test]

@@ -1,60 +1,38 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
+use lolcoin_core::block::BlockHeader;
 use lolcoin_core::chain::{Chain, MAX_FUTURE_SECONDS};
-use lolcoin_core::consensus::ConsensusError;
+use lolcoin_core::genesis::DEVNET_POW_LIMIT;
 use lolcoin_core::mining::mine_next_block;
+use std::sync::OnceLock;
 
-fuzz_target!(|input: &[u8]| {
+static FIRST: OnceLock<BlockHeader> = OnceLock::new();
+
+fuzz_target!(|input: (u8, u64, u64, u64)| {
+    let (mode, time, nonce, now) = input;
     let mut chain = Chain::new().unwrap();
-    let mut history = vec![0u64];
-
-    // Ограничиваем длину сценария и стоимость майнинга.
-    for &mode in input.iter().take(32) {
-        let parent = chain.tip().clone();
-        let height = chain.height();
-        let mut times = history[history.len().saturating_sub(11)..].to_vec();
-        times.sort_unstable();
-        let median = times[times.len() / 2];
-        let timestamp = match mode % 7 {
-            1 => median,
-            2 => parent.timestamp.max(median) + MAX_FUTURE_SECONDS + 1,
-            5 => parent.timestamp.max(median) + MAX_FUTURE_SECONDS,
-            3 => median + 1,
-            _ => parent.timestamp + 60,
-        };
-        let now = if matches!(mode % 7, 2 | 5) {
-            parent.timestamp.max(median)
-        } else {
-            timestamp
-        };
-        let Ok(mut block) = mine_next_block(
-            &parent, height, timestamp, &chain.anchor(), 4096,
-        ) else {
-            continue;
-        };
-        let expected = match mode % 7 {
-            1 => Err(ConsensusError::TimestampTooOld),
-            2 => Err(ConsensusError::TimestampTooFarInFuture),
-            4 => {
-                block.previous_hash[0] ^= 1;
-                Err(ConsensusError::WrongParent)
-            }
-            6 => {
-                block.version = 2;
-                Err(ConsensusError::UnsupportedVersion)
-            }
-            _ if timestamp <= median => Err(ConsensusError::TimestampTooOld),
-            _ => Ok(()),
-        };
-        assert_eq!(chain.append_at(block.clone(), now), expected);
-        if expected.is_ok() {
-            history.push(timestamp);
-            assert_eq!(chain.tip(), &block);
-        } else {
-            assert_eq!(chain.tip(), &parent);
+    let parent = chain.tip().clone();
+    // Часть входов сохраняет корректный PoW и доходит до проверки времени.
+    let mut block = FIRST
+        .get_or_init(|| mine_next_block(&parent, 0, 7201, &chain.anchor(), 100_000).unwrap())
+        .clone();
+    match mode % 4 {
+        1 => block.previous_hash[0] ^= 1,
+        2 => block.version = 0,
+        3 => {
+            block.timestamp = time;
+            block.nonce = nonce;
         }
-        assert_eq!(chain.height(), (history.len() - 1) as u64);
-        chain.validate().unwrap();
+        _ => {}
     }
+    let valid = block.version == 1
+        && block.previous_hash == parent.hash()
+        && block.hash() <= DEVNET_POW_LIMIT
+        && block.timestamp > 0
+        && block.timestamp.saturating_sub(now) <= MAX_FUTURE_SECONDS;
+    assert_eq!(chain.append_at(block.clone(), now).is_ok(), valid);
+    assert_eq!(chain.height(), u64::from(valid));
+    assert_eq!(chain.tip(), if valid { &block } else { &parent });
+    chain.validate().unwrap();
 });

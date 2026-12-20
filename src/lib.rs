@@ -5,12 +5,21 @@ pub mod authorization;
 pub mod block;
 pub mod chain;
 pub mod consensus;
+pub mod devnet;
 pub mod difficulty;
 pub mod genesis;
+pub mod mempool;
 pub mod mining;
+pub mod policy;
+pub mod policy_codec;
+pub mod policy_signing;
 pub mod signature;
 pub mod transaction;
+pub mod transfer;
 pub mod utxo;
+pub mod utxo_v2;
+pub mod wire;
+pub mod wire_v2;
 
 /// Количество минимальных единиц в одном LOL.
 pub const ATOMIC_UNITS_PER_LOL: u64 = 100_000_000;

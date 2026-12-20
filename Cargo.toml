@@ -9,5 +9,4 @@ publish = false
 [dependencies]
 sha2 = "0.10"
 num-bigint = "0.4"
-
-ed25519-dalek = "3.0"
+ed25519-dalek = { version = "3", default-features = false, features = ["fast", "zeroize"] }
