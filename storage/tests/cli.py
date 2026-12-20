@@ -23,10 +23,14 @@ def run(name, *commands, ok=True):
 
 with tempfile.TemporaryDirectory() as root:
     a = run("1", "mine 100", "pay 2", "mine 1", "export a.bin")
-    assert a[-3][0] == "100" and a[-2][-1] == "1" and a[-1][-1] == "0"
-    assert a[-1][0] == "101"
+    initial, mined, queued, confirmed, exported = a
+    assert initial[0] == "0" and mined[0] == "100"
+    assert queued[-1] == "1" and queued[1] == mined[1]
+    assert confirmed[0] == "101" and confirmed[-1] == "0" and exported == confirmed
     b = run("2", "import a.bin", "pay 1", "mine 1", "export b.bin")
-    assert b[1] == a[-1] and b[2][-1] == "1" and b[-1][0] == "102"
+    _, imported, queued, confirmed, exported = b
+    assert imported == a[-1] and queued[-1] == "1"
+    assert confirmed[0] == "102" and confirmed[-1] == "0" and exported == confirmed
     assert run("1", "import b.bin")[-1] == b[-1]
     damaged = pathlib.Path(root, "broken.bin")
     damaged.write_bytes(pathlib.Path(root, "b.bin").read_bytes()[:-1])

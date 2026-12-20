@@ -38,7 +38,8 @@
 - [ ] [Полные блоки v2](docs/WIRE_V2.md) — проверка прототипа и согласование активации / Test isolated full blocks and review activation (#25)
 - [ ] Согласовать активацию и подключение к Chain / Review activation and integrate with Chain
 - [x] [Локальный узел и CLI](storage/LAB.md) — RocksDB, тестовые переводы и импорт истории / Local node, demo payments and bounded history import
-- [ ] libp2p — обнаружение, обмен блоками и переводами, три процесса / Discovery, block and transfer exchange, three peers
+- [x] [libp2p на одном компьютере](node/README.md) — обнаружение, обмен блоками и переводами, три процесса / Discovery, block and transfer exchange, three peers
+- [ ] Синхронизация диапазонами и лимиты для внешних узлов / Range sync and external peer limits
 - [ ] Отдельный Genesis v2, домен подписи и испытание на нескольких компьютерах / Independent v2 genesis, signing domain and multi-host trials
 - [ ] Адреса Bech32m, HD-кошелёк и резервные копии / Addresses, HD wallet and backup
 - [ ] Интеграция, регрессия и ретест открытых дефектов / Integration, regression and defect retests

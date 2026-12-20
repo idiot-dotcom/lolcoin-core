@@ -1,6 +1,6 @@
 # LOLCOIN Core · Devnet
 
-[Русский](README.md)
+[Русский](README.md) · [Three local libp2p peers](node/README.md)
 
 Devnet v1 validates blocks with transfers and rewards in memory. The legacy prototype validates headers only. The [local v2 demo](storage/LAB.md) provides a CLI, RocksDB recovery and branch switching. Keys are public. No network activation. Test LOL do not migrate to mainnet.
 

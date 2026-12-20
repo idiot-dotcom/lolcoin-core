@@ -1,0 +1,40 @@
+name: Local node
+on:
+  pull_request:
+    paths:
+      - 'node/**'
+      - 'src/**'
+      - 'storage/**'
+      - 'Cargo.*'
+      - '.github/workflows/node.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+defaults:
+  run:
+    working-directory: node
+jobs:
+  network:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+      - name: Locate libclang on Windows
+        if: runner.os == 'Windows'
+        run: |
+          $llvm = Join-Path $env:ProgramFiles 'LLVM\bin'
+          if (!(Test-Path (Join-Path $llvm 'libclang.dll'))) { throw 'Missing libclang' }
+          "LIBCLANG_PATH=$llvm" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - run: cargo +1.100.1 fmt --all -- --check
+      - run: cargo +1.100.1 clippy --locked --all-targets -- -D warnings
+      - run: cargo +1.100.1 build --locked
+      - name: Three local peers, discovery, transfer, restart and convergence
+        timeout-minutes: 5
+        run: python cluster.py
