@@ -1,28 +1,23 @@
-name: Node preflight
+name: Transport dependency audit
 on:
   push:
     branches: [build/node-lock-v2]
 permissions:
   contents: read
 jobs:
-  format:
+  audit:
     runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: node
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - run: |
-          rustup toolchain install 1.100.1 --profile minimal --component rustfmt
-          echo '645b607b21d72bb118f7d04871460a100664437ed41adf4b3e35d458ab9a0710  node/Cargo.lock' | sha256sum -c
-          for f in node/src/*.rs storage/src/switch.rs storage/tests/recovery.rs src/devnet/v2.rs; do
-            rustfmt +1.100.1 --edition 2021 --config skip_children=true "$f"
-            base64 -w 3000 "$f" | sed "s|^|FMT:$f:|"
+          cargo tree --locked -i curve25519-dalek@4.1.3
+          for name in libp2p libp2p-identity libp2p-noise libp2p-core snow x25519-dalek; do
+            (cd /tmp && cargo info "$name" | head -n 6) || true
           done
-  compile:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - run: rustup toolchain install 1.100.1 --profile minimal --component clippy
-      - run: cargo +1.100.1 clippy --manifest-path node/Cargo.toml --locked -- -D warnings
+      - run: cargo install cargo-audit --version 0.23.0 --locked
+      - run: cargo audit
