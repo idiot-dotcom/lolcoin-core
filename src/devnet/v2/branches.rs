@@ -1,6 +1,8 @@
 //! Read-only fork comparison for the v2 experiment, not an activation rule.
 //! Each branch owns an independent validated history and coin set.
 
+pub mod simulation;
+
 use super::{Chain, Error};
 use num_bigint::BigUint;
 use std::cmp::Ordering;
