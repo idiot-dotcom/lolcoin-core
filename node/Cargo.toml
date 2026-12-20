@@ -9,7 +9,7 @@ license = "MIT"
 lolcoin-core = { path = ".." }
 lolcoin-storage = { path = "../storage" }
 libp2p = { version = "=0.56.0", default-features = false, features = ["tokio", "tcp", "noise", "yamux", "request-response", "cbor", "ed25519", "macros"] }
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "io-util", "io-std", "signal"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "io-util", "io-std", "signal", "sync"] }
 serde = { version = "1", features = ["derive"] }
 serde_bytes = "0.11"
 ed25519-dalek = { version = "3", default-features = false, features = ["fast", "zeroize"] }

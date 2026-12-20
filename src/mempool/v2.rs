@@ -96,7 +96,7 @@ impl<'a> Mempool<'a> {
     }
 
     /// Preserve admission order, including entries beyond one block's budget.
-    pub(crate) fn into_ordered(self) -> Vec<Vec<u8>> {
+    pub fn into_ordered(self) -> Vec<Vec<u8>> {
         let mut entries = self.queue.entries;
         self.queue
             .order

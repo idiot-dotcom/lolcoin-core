@@ -1,53 +1,58 @@
-//! Full replay and replacement for small, trusted local experiments only.
+//! Revalidate a bounded local candidate. Only the differing suffix and coins
+//! belong in the durable batch. Recovery still verifies the complete history.
 
 use super::{coin_key, coin_value, journal, key, tip, write, Error, JournaledStore, WriteBatch};
 use lolcoin_core::devnet::v2::branches::simulation::Outcome;
 use lolcoin_core::devnet::v2::branches::Branch;
+use lolcoin_core::devnet::v2::transfers;
+use lolcoin_core::mempool::v2::Mempool;
 use std::cmp::Ordering;
 
 impl JournaledStore {
-    /// Supply a complete candidate from height one, excluding genesis.
-    /// The mempool is volatile and must be refreshed by the caller.
+    /// Fetch one accepted block. Genesis is implicit and has no disk record.
+    pub fn block(&self, height: u64) -> Result<Vec<u8>, Error> {
+        if self.store.stopped {
+            return Err(Error::ReopenRequired);
+        }
+        let db = &self.store.db;
+        let index = key(b'i', &height.to_be_bytes());
+        let hash = db.get(index)?.ok_or(Error::Inconsistent)?;
+        db.get(key(b'b', &hash))?.ok_or(Error::Inconsistent)
+    }
+
     pub fn consider(&mut self, blocks: &[Vec<u8>], now: u64) -> Result<Outcome, Error> {
+        self.consider_with_pool(blocks, now, &mut Vec::new(), 0)
+    }
+
+    /// Publish the volatile queue only after durable confirmation. Reopen on I/O error.
+    pub fn consider_with_pool(
+        &mut self,
+        blocks: &[Vec<u8>],
+        now: u64,
+        pending: &mut Vec<Vec<u8>>,
+        limit: usize,
+    ) -> Result<Outcome, Error> {
         if self.store.stopped {
             return Err(Error::ReopenRequired);
         }
         let before = self.chain().checkpoint();
         let db = &self.store.db;
         let mut active = Branch::new()?;
-        let mut batch = WriteBatch::default();
-
-        // Replay the current history to compute work without trusting disk counters.
-        // Deletes are staged only. Later puts restore all shared records.
         for height in 1..=before.height {
-            let index = key(b'i', &height.to_be_bytes());
-            let hash = db.get(&index)?.ok_or(Error::Inconsistent)?;
-            let name = key(b'b', &hash);
-            let block = db.get(&name)?.ok_or(Error::Inconsistent)?;
+            let block = self.block(height)?;
             active.append_at(&block, now)?;
-            if hash != active.chain().tip().hash() {
-                return Err(Error::Inconsistent);
-            }
-            batch.delete(index);
-            batch.delete(name);
-            batch.delete(key(b'h', &hash));
+            let index = key(b'i', &height.to_be_bytes());
+            super::require(db, &index, &active.chain().tip().hash())?;
         }
         if active.chain().checkpoint() != before {
             return Err(Error::Inconsistent);
         }
-        for point in self.chain().snapshot().coins.keys() {
-            batch.delete(coin_key(point));
-        }
 
         let mut candidate = Branch::new()?;
+        let mut headers = Vec::with_capacity(blocks.len());
         for block in blocks {
             candidate.append_at(block, now)?;
-            let header = candidate.chain().tip();
-            let hash = header.hash();
-            let height = candidate.chain().checkpoint().height;
-            batch.put(key(b'b', &hash), block);
-            batch.put(key(b'h', &hash), header.encode());
-            batch.put(key(b'i', &height.to_be_bytes()), hash);
+            headers.push(candidate.chain().tip().clone());
         }
         let fork = active.compare(&candidate);
         match fork.work_order {
@@ -56,8 +61,47 @@ impl JournaledStore {
             Ordering::Less => {}
         }
         let after = candidate.chain().checkpoint();
-        for (point, coin) in candidate.chain().snapshot().coins {
-            batch.put(coin_key(point), coin_value(coin));
+        let mut batch = WriteBatch::default();
+        let mut pool = Mempool::new(candidate.chain().snapshot(), limit);
+        for height in fork.common_height + 1..=before.height {
+            let index = key(b'i', &height.to_be_bytes());
+            let hash = db.get(&index)?.ok_or(Error::Inconsistent)?;
+            // Detached parents must be available before pending children.
+            if limit > 0 {
+                for tx in transfers(&self.block(height)?)? {
+                    let _ = pool.admit(tx);
+                }
+            }
+            if height > after.height {
+                batch.delete(index);
+            }
+            batch.delete(key(b'b', &hash));
+            batch.delete(key(b'h', &hash));
+        }
+        for tx in pending.iter() {
+            let _ = pool.admit(tx);
+        }
+        let next = pool.into_ordered();
+        let start = fork.common_height as usize;
+        for (i, header) in headers.iter().enumerate().skip(start) {
+            let hash = header.hash();
+            let height = i as u64 + 1;
+            batch.put(key(b'b', &hash), &blocks[i]);
+            batch.put(key(b'h', &hash), header.encode());
+            batch.put(key(b'i', &height.to_be_bytes()), hash);
+        }
+        let old = self.chain().snapshot().coins;
+        let new = candidate.chain().snapshot().coins;
+        for point in old.keys() {
+            if !new.contains_key(point) {
+                batch.delete(coin_key(point));
+            }
+        }
+        for (point, coin) in new {
+            let bytes = coin_value(coin);
+            if old.get(point).is_none_or(|prev| coin_value(prev) != bytes) {
+                batch.put(coin_key(point), bytes);
+            }
         }
         batch.put(b"tip", tip(after.height, &after.tip));
 
@@ -67,6 +111,7 @@ impl JournaledStore {
         write(db, batch)?;
         journal::save(&self.journal, after, None)?;
         self.store.chain = candidate.into_chain();
+        *pending = next;
         self.store.stopped = false;
         Ok(Outcome::Switched(fork))
     }

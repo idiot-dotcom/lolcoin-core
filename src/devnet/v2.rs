@@ -64,6 +64,20 @@ fn transactions(mut body: &[u8]) -> Result<Vec<&[u8]>, Error> {
     Ok(raw)
 }
 
+/// Header identifier for a transport hint. Full validation is still required.
+pub fn block_hash(block: &[u8]) -> Option<Hash> {
+    let (header, _) = block.split_first_chunk::<HEADER_SIZE>()?;
+    Some(Header::decode(header).hash())
+}
+
+/// Extract transfers from an already accepted block, excluding its reward.
+/// Framing alone does not authenticate the block or any transaction.
+pub fn transfers(block: &[u8]) -> Result<Vec<&[u8]>, Error> {
+    let records = transactions(block.get(HEADER_SIZE..).ok_or(Error::Size)?)?;
+    let (_, batch) = records.split_first().ok_or(Error::Coinbase)?;
+    Ok(batch.to_vec())
+}
+
 fn reward(bytes: &[u8], height: u64, network: Hash) -> Result<(OutPoint, Coin), Error> {
     let (prefix, policy) = bytes.split_first_chunk::<21>().ok_or(Error::Coinbase)?;
     if prefix[..5] != REWARD || prefix[5..13] != height.to_be_bytes() {

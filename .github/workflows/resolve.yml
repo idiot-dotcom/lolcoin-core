@@ -1,19 +1,28 @@
-name: Resolve node dependencies
+name: Node preflight
 on:
   push:
     branches: [build/node-lock-v2]
 permissions:
   contents: read
 jobs:
-  resolve:
+  format:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - run: |
-          cp storage/Cargo.lock node/
-          cd node
-          cargo metadata --format-version 1 > /dev/null
-          sha256sum Cargo.lock
-          base64 -w 3000 Cargo.lock | sed 's/^/LOCK:/'
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt
+          echo '645b607b21d72bb118f7d04871460a100664437ed41adf4b3e35d458ab9a0710  node/Cargo.lock' | sha256sum -c
+          for f in node/src/*.rs storage/src/switch.rs storage/tests/recovery.rs src/devnet/v2.rs; do
+            rustfmt +1.100.1 --edition 2021 --config skip_children=true "$f"
+            base64 -w 3000 "$f" | sed "s|^|FMT:$f:|"
+          done
+  compile:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal --component clippy
+      - run: cargo +1.100.1 clippy --manifest-path node/Cargo.toml --locked -- -D warnings
