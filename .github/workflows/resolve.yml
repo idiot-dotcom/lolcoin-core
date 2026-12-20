@@ -1,4 +1,4 @@
-name: Prepare split CLI and transport
+name: Verify updated transport
 on:
   push:
     branches: [build/node-lock-v2]
@@ -15,7 +15,21 @@ jobs:
           rustup toolchain install 1.100.1 --profile minimal --component rustfmt
           cargo metadata --manifest-path node/Cargo.toml --format-version 1 > /dev/null
           base64 -w 3000 node/Cargo.lock | sed 's/^/LOCK:/'
-          for f in node/src/main.rs node/src/state.rs storage/src/lab.rs storage/src/bin/lolcoin-node.rs; do
-            rustfmt +1.100.1 --edition 2021 --config skip_children=true "$f"
-            base64 -w 3000 "$f" | sed "s|^|FMT:$f:|"
-          done
+          cd node
+          cargo tree --locked | grep -E 'curve25519|hickory|ed25519-dalek|libp2p v'
+  compile:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal --component clippy
+      - run: cargo +1.100.1 clippy --manifest-path node/Cargo.toml -- -D warnings
+  audit:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: cargo install cargo-audit --version 0.23.0 --locked
+      - run: cd node && cargo metadata --format-version 1 > /dev/null && sha256sum Cargo.lock && cargo audit
