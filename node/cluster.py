@@ -11,13 +11,14 @@ import time
 exe = pathlib.Path("target/debug/lolcoin-node" + (".exe" if sys.platform == "win32" else "")).resolve()
 start = str(int(time.time()) - 9000)
 live = []
+isolated = threading.Event()
 
 
 class Peer:
-    def __init__(self, port, seed=None):
+    def __init__(self, port, seed=None, epoch=start):
         self.port = port
         self.ranges = []
-        args = [exe, "--local-demo", str(port), str(port), start]
+        args = [exe, "--local-demo", str(port), str(port), epoch]
         if seed is not None:
             args.append(str(seed))
         self.proc = subprocess.Popen(args, cwd=root, text=True, stdin=subprocess.PIPE,
@@ -29,6 +30,8 @@ class Peer:
 
     def read(self):
         for line in self.proc.stdout:
+            if line.startswith("isolation peer="):
+                isolated.set()
             self.lines.put(line.strip())
         self.lines.put(None)
 
@@ -76,6 +79,13 @@ with tempfile.TemporaryDirectory() as root:
         a = Peer(39000)
         initial = a.command("mine 100")
         assert initial["height"] == "100"
+        # Same transport, different lab. Neither side should exchange state.
+        wrong = Peer(39003, 39000, str(int(start) - 1))
+        assert isolated.wait(20), "expected a mismatched lab disconnect"
+        wrong.wait(height=0, pending=0, peers=0)
+        wrong.stop()
+        a.wait(height=100, tip=initial["tip"], peers=0)
+        print("PASS different start rejected, state unchanged, slot released")
         b = Peer(39001, 39000)
         c = Peer(39002, 39001)
         for n in (a, b, c):

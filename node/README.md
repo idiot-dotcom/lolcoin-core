@@ -27,8 +27,16 @@ python cluster.py
 
 Лимит на буфер конкурирующей ветки от выбранной точки — 4 000 000 байт и 4096 блоков на соседа. При превышении узел не переключается. Это ограничение прототипа, не правило консенсуса. Проверка на диске пока повторно обходит всю историю. Файловый импорт и экспорт не менялись.
 
+## Ограничения соединений
+
+Узел принимает только локальные подключения. Одновременно разрешено восемь установленных соединений, из них до шести входящих, и одно соединение на PeerId. На стадии подключения допускается до четырёх входящих и четырёх исходящих попыток на весь узел. Пауза перед повторным подключением к тому же порту — четыре секунды. Для обнаруженных портов соединение начинает участник с большим номером, для явно указанного начального узла порядок не важен.
+
+За скользящую секунду узел обрабатывает до четырёх запросов от одного соседа и до 24 суммарно. При превышении лимита он возвращает пустой ответ до чтения истории. Смена PeerId не обнуляет общий счётчик. Если время старта или идентификатор сети не совпадают, при получении запроса узел разрывает соединение. Эти ограничения не меняют правила проверки блоков.
+
 ## Scope
 
 Local trusted processes only. No real funds. Each participant's signing key is public. TCP on 127.0.0.1, ports 39000–39031, Noise, Yamux and CBOR request/response. A seed introduces other local ports. A fresh transport identity is generated per process. The polling interval is 800 ms. The draft1/2 protocol uses block locators and pages of at most 32 blocks or 1,000,004 framed bytes, plus pending transfers. Ordinary extensions commit by page. Competing branches are staged until the advertised tip. Disconnects, timeouts and local head changes invalidate partial downloads. No peer-supplied work is trusted. The lab replays blocks and compares cumulative work locally. Same start and network ID are required. At most 4096 blocks and 4 MB per staged fork from the matched anchor. Local replay still scales with history. The volatile pool holds 256 KB. No persistent side branches, independent v2 genesis, LAN deployment or public network protection.
+
+The transport admits eight connections, at most six inbound and one per PeerId. Pending outgoing and incoming limits are four each. Retry delay is four seconds per port. Discovered pairs dial from the higher port to the lower one. The seed can be in either direction. CBOR read limits are 16 KiB per request and 1,300,000 bytes per response. A rolling one-second window permits four requests per peer and 24 overall before history lookup. Disconnects leave the global window intact. Mismatched lab requests disconnect the peer. These are local resource limits, not consensus rules.
 
 Build and run cluster.py as above. For manual testing, use the same numeric start (Unix time minus 9000 seconds) in three shells and the commands above. Mine 100 blocks on the first node, wait for matching status, then pay 39002. Mine one block on the second after it shows pending=1. Check all three tips and quit.

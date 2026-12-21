@@ -45,11 +45,16 @@ pub struct Page {
 }
 
 impl Poll {
+    pub fn compatible(&self, node: &Node) -> bool {
+        let expected = node.store.chain().checkpoint().network;
+        self.start == node.start && self.network == expected
+    }
+
     pub fn answer(self, node: &Node, ports: Vec<u16>) -> Result<Option<Page>, Error> {
         let chain = node.store.chain();
         let network = chain.checkpoint().network;
-        let wrong_lab = self.network != network || self.start != node.start;
-        if wrong_lab || self.anchors.len() > MAX_ANCHORS {
+        let count = self.anchors.len();
+        if !self.compatible(node) || !(1..=MAX_ANCHORS).contains(&count) {
             return Ok(None);
         }
         let tip = Point::tip(node);
