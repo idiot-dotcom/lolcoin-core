@@ -40,7 +40,8 @@
 - [x] [Локальный узел и CLI](storage/LAB.md) — RocksDB, тестовые переводы и импорт истории / Local node, demo payments and bounded history import
 - [x] [libp2p на одном компьютере](node/README.md) — обнаружение, обмен блоками и переводами, три процесса / Discovery, block and transfer exchange, three peers
 - [x] [Локальная синхронизация диапазонами](node/README.md) и проверка расходящихся веток / Local range sync and partition recovery
-- [ ] Лимиты внешних соединений, защита от перегрузки и продолжение глубоких веток / Peer limits, overload protection and deep fork handling
+- [x] Лимиты соединений, запросов и сообщений в локальной сети, изоляция разных запусков / Local connection, request and message limits and lab isolation
+- [ ] Защита внешней сети и продолжение глубоких веток / Public network safeguards and deep fork handling
 - [ ] Отдельный Genesis v2, домен подписи и испытание на нескольких компьютерах / Independent v2 genesis, signing domain and multi-host trials
 - [ ] Адреса Bech32m, HD-кошелёк и резервные копии / Addresses, HD wallet and backup
 - [ ] Интеграция, регрессия и ретест открытых дефектов / Integration, regression and defect retests

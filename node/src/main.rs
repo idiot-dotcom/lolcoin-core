@@ -1,19 +1,27 @@
 #![forbid(unsafe_code)]
 //! Opt-in local v2 laboratory. No public listeners or arbitrary destination addresses.
 
+mod limits;
 mod state;
 
 use libp2p::futures::StreamExt;
 use libp2p::request_response::{self as rr, ProtocolSupport};
-use libp2p::swarm::SwarmEvent;
-use libp2p::{noise, tcp, yamux, Multiaddr, StreamProtocol, SwarmBuilder};
+use libp2p::swarm::{NetworkBehaviour, SwarmEvent};
+use libp2p::{connection_limits, noise, tcp, yamux, Multiaddr, StreamProtocol, SwarmBuilder};
+use limits::{Budget, PEERS};
 use lolcoin_storage::lab::Node;
 use lolcoin_storage::Error;
 use state::{Download, Page, Poll};
 use std::collections::HashMap;
 use std::io::BufRead;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+#[derive(NetworkBehaviour)]
+struct Network {
+    limits: connection_limits::Behaviour,
+    sync: rr::cbor::Behaviour<Poll, Option<Page>>,
+}
 
 fn port(s: &str) -> Result<u16, String> {
     s.parse()
@@ -43,9 +51,15 @@ async fn main() -> Result<(), String> {
     let protocol = StreamProtocol::new("/lolcoin/local/v2/draft1/2");
     let config = rr::Config::default()
         .with_request_timeout(Duration::from_secs(8))
-        .with_max_concurrent_streams(8);
-    let behaviour =
-        rr::cbor::Behaviour::<Poll, Option<Page>>::new([(protocol, ProtocolSupport::Full)], config);
+        .with_max_concurrent_streams(4);
+    let codec = rr::cbor::codec::Codec::<Poll, Option<Page>>::default()
+        .set_request_size_maximum(limits::REQUEST_BYTES)
+        .set_response_size_maximum(limits::RESPONSE_BYTES);
+    let protocols = [(protocol, ProtocolSupport::Full)];
+    let behaviour = Network {
+        limits: limits::connections(),
+        sync: rr::Behaviour::with_codec(codec, protocols, config),
+    };
     let mut swarm = SwarmBuilder::with_new_identity()
         .with_tokio()
         .with_tcp(
@@ -56,13 +70,18 @@ async fn main() -> Result<(), String> {
         .map_err(debug)?
         .with_behaviour(|_| behaviour)
         .map_err(debug)?
-        .with_swarm_config(|cfg| cfg.with_idle_connection_timeout(Duration::from_secs(30)))
+        .with_swarm_config(|cfg| {
+            cfg.with_idle_connection_timeout(Duration::from_secs(30))
+                .with_max_negotiating_inbound_streams(8)
+        })
         .build();
     swarm.listen_on(local(own)).map_err(debug)?;
+    let mut budget = Budget::default();
     let mut ports = HashMap::new();
     let mut downloads = HashMap::<_, Download>::new();
     let mut busy = HashMap::new();
     let mut tick = tokio::time::interval(Duration::from_millis(800));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let (input, mut commands) = tokio::sync::mpsc::channel(8);
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
@@ -99,7 +118,10 @@ async fn main() -> Result<(), String> {
             }
             _ = tick.tick() => {
                 if let Some(n) = seed {
-                    if n != own && !ports.values().any(|p| *p == n) && swarm.connected_peers().count() < 8 {
+                    if !ports.values().any(|p| *p == n)
+                        && swarm.connected_peers().count() < PEERS
+                        && budget.dial(own, n, Instant::now())
+                    {
                         let _ = swarm.dial(local(n));
                     }
                 }
@@ -107,37 +129,43 @@ async fn main() -> Result<(), String> {
                 for peer in peers {
                     busy.entry(peer).or_insert_with(|| {
                         let poll = downloads.entry(peer).or_default().poll(&node);
-                        swarm.behaviour_mut().send_request(&peer, poll)
+                        swarm.behaviour_mut().sync.send_request(&peer, poll)
                     });
                 }
             }
             event = swarm.select_next_some() => match event {
                 SwarmEvent::NewListenAddr { address, .. } => println!("ready {address} peer={}", swarm.local_peer_id()),
-                SwarmEvent::ConnectionEstablished { peer_id, .. } => {
-                    if swarm.connected_peers().count() > 8 {
-                        let _ = swarm.disconnect_peer_id(peer_id);
-                    }
-                }
                 SwarmEvent::ConnectionClosed { peer_id, num_established: 0, .. } => {
+                    budget.closed(&peer_id);
                     ports.remove(&peer_id);
                     downloads.remove(&peer_id);
                     busy.remove(&peer_id);
                 }
-                SwarmEvent::Behaviour(rr::Event::OutboundFailure { peer, request_id, .. }) => {
+                SwarmEvent::Behaviour(NetworkEvent::Sync(rr::Event::OutboundFailure { peer, request_id, .. })) => {
                     if busy.get(&peer) == Some(&request_id) {
                         busy.remove(&peer);
                         downloads.remove(&peer);
                     }
                 }
-                SwarmEvent::Behaviour(rr::Event::Message { peer, message, .. }) => match message {
+                SwarmEvent::Behaviour(NetworkEvent::Sync(rr::Event::Message { peer, message, .. })) => match message {
                     rr::Message::Request { request, channel, .. } => {
+                        if !swarm.is_connected(&peer) { continue; }
+                        if !budget.allow(peer, Instant::now()) {
+                            let _ = swarm.behaviour_mut().sync.send_response(channel, None);
+                            continue;
+                        }
+                        if !request.compatible(&node) {
+                            println!("isolation peer={peer}");
+                            let _ = swarm.disconnect_peer_id(peer);
+                            continue;
+                        }
                         let remote = request.port;
-                        let list = ports.values().copied().take(8).collect();
+                        let list = ports.values().copied().take(PEERS).collect();
                         let answer = request.answer(&node, list).map_err(debug)?;
                         if answer.is_some() && (39000..39032).contains(&remote) && remote != own {
                             ports.insert(peer, remote);
                         }
-                        let _ = swarm.behaviour_mut().send_response(channel, answer);
+                        let _ = swarm.behaviour_mut().sync.send_response(channel, answer);
                     }
                     rr::Message::Response { request_id, response } => {
                         if busy.get(&peer) != Some(&request_id) { continue; }
@@ -153,7 +181,10 @@ async fn main() -> Result<(), String> {
                         }
                         // Only discover other sandbox ports, never arbitrary remote addresses.
                         for p in data.ports {
-                            if (39000..39032).contains(&p) && p != own && !ports.values().any(|port| *port == p) && swarm.connected_peers().count() < 8 {
+                            if p < own && !ports.values().any(|port| *port == p)
+                                && swarm.connected_peers().count() < PEERS
+                                && budget.dial(own, p, Instant::now())
+                            {
                                 let _ = swarm.dial(local(p));
                                 break;
                             }
