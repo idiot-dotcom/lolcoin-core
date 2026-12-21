@@ -7,7 +7,7 @@ mod state;
 use libp2p::futures::StreamExt;
 use libp2p::request_response::{self as rr, ProtocolSupport};
 use libp2p::swarm::{NetworkBehaviour, SwarmEvent};
-use libp2p::{connection_limits, noise, tcp, yamux, Multiaddr, StreamProtocol, SwarmBuilder};
+use libp2p::{noise, tcp, yamux, Multiaddr, StreamProtocol, SwarmBuilder};
 use limits::{Budget, PEERS};
 use lolcoin_storage::lab::Node;
 use lolcoin_storage::Error;
@@ -17,9 +17,11 @@ use std::io::BufRead;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+// Keep the admission behaviour generic: its dummy handler has no events.
+// The derive can then dispatch both handler types without unreachable calls.
 #[derive(NetworkBehaviour)]
-struct Network {
-    limits: connection_limits::Behaviour,
+struct Network<L> {
+    limits: L,
     sync: rr::cbor::Behaviour<Poll, Option<Page>>,
 }
 

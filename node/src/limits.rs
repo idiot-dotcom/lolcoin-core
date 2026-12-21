@@ -11,7 +11,7 @@ pub const RESPONSE_BYTES: u64 = 1_300_000;
 
 pub fn connections() -> connection_limits::Behaviour {
     let config = connection_limits::ConnectionLimits::default()
-        .with_max_pending_incoming_per_source(Some(4))
+        .with_max_pending_incoming(Some(4))
         .with_max_pending_outgoing(Some(4))
         .with_max_established(Some(PEERS as u32))
         .with_max_established_incoming(Some(6))
