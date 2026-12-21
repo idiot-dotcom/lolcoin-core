@@ -41,6 +41,7 @@
 - [x] [libp2p на одном компьютере](node/README.md) — обнаружение, обмен блоками и переводами, три процесса / Discovery, block and transfer exchange, three peers
 - [x] [Локальная синхронизация диапазонами](node/README.md) и проверка расходящихся веток / Local range sync and partition recovery
 - [x] Лимиты соединений, запросов и сообщений в локальной сети, изоляция разных запусков / Local connection, request and message limits and lab isolation
+- [x] [Явный допуск по PeerId](node/README.md), отзыв и повторное подключение / Local opt-in pairing, revocation and identity replacement
 - [ ] Защита внешней сети и продолжение глубоких веток / Public network safeguards and deep fork handling
 - [ ] Отдельный Genesis v2, домен подписи и испытание на нескольких компьютерах / Independent v2 genesis, signing domain and multi-host trials
 - [ ] Адреса Bech32m, HD-кошелёк и резервные копии / Addresses, HD wallet and backup

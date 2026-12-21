@@ -4,10 +4,12 @@
 mod limits;
 mod state;
 
+use libp2p::allow_block_list::{AllowedPeers, Behaviour};
 use libp2p::futures::StreamExt;
+use libp2p::multiaddr::Protocol;
 use libp2p::request_response::{self as rr, ProtocolSupport};
-use libp2p::swarm::{NetworkBehaviour, SwarmEvent};
-use libp2p::{noise, tcp, yamux, Multiaddr, StreamProtocol, SwarmBuilder};
+use libp2p::swarm::{behaviour::toggle::Toggle, NetworkBehaviour, SwarmEvent};
+use libp2p::{noise, tcp, yamux, Multiaddr, PeerId, StreamProtocol, SwarmBuilder};
 use limits::{Budget, PEERS};
 use lolcoin_storage::lab::Node;
 use lolcoin_storage::Error;
@@ -20,8 +22,9 @@ use std::time::{Duration, Instant};
 // Keep the admission behaviour generic: its dummy handler has no events.
 // The derive can then dispatch both handler types without unreachable calls.
 #[derive(NetworkBehaviour)]
-struct Network<L> {
+struct Network<L, A> {
     limits: L,
+    access: A,
     sync: rr::cbor::Behaviour<Poll, Option<Page>>,
 }
 
@@ -44,11 +47,17 @@ fn debug(e: impl std::fmt::Debug) -> String {
 async fn main() -> Result<(), String> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if !(4..=5).contains(&args.len()) || args[0] != "--local-demo" {
-        return Err("usage: lolcoin-node --local-demo DIR PORT START_UNIX [SEED_PORT]".into());
+        return Err("--local-demo DIR PORT START_UNIX [SEED_PORT | --paired]".into());
     }
     let own = port(&args[2])?;
     let start = args[3].parse::<u64>().map_err(debug)?;
-    let seed = args.get(4).map(|s| port(s)).transpose()?;
+    let paired = args.get(4).is_some_and(|s| s == "--paired");
+    let seed = match args.get(4) {
+        Some(s) if !paired => Some(port(s)?),
+        _ => None,
+    };
+    // Each session starts with a fresh Noise identity and an empty allowlist.
+    let access = paired.then(Behaviour::<AllowedPeers>::default);
     let mut node = Node::launch(Path::new(&args[1]), own, start)?;
     let protocol = StreamProtocol::new("/lolcoin/local/v2/draft1/2");
     let config = rr::Config::default()
@@ -60,6 +69,7 @@ async fn main() -> Result<(), String> {
     let protocols = [(protocol, ProtocolSupport::Full)];
     let behaviour = Network {
         limits: limits::connections(),
+        access: Toggle::from(access),
         sync: rr::Behaviour::with_codec(codec, protocols, config),
     };
     let mut swarm = SwarmBuilder::with_new_identity()
@@ -100,6 +110,41 @@ async fn main() -> Result<(), String> {
                 match words.as_slice() {
                     ["quit"] => break,
                     ["status"] => {}
+                    ["trust", id] if paired => {
+                        let own_id = *swarm.local_peer_id();
+                        let access = swarm.behaviour_mut().access.as_mut().expect("paired mode");
+                        match id.parse::<PeerId>() {
+                            Ok(peer) if peer != own_id && access.allowed_peers().len() < PEERS => {
+                                access.allow_peer(peer);
+                                println!("trusted {peer}");
+                            }
+                            _ => println!("trust denied"),
+                        }
+                    }
+                    ["revoke", id] if paired => {
+                        if let Ok(peer) = id.parse::<PeerId>() {
+                            let access = swarm.behaviour_mut().access.as_mut().expect("paired mode");
+                            access.disallow_peer(peer);
+                            busy.remove(&peer);
+                            downloads.remove(&peer);
+                            ports.remove(&peer);
+                            let _ = swarm.disconnect_peer_id(peer);
+                            println!("revoked {peer}");
+                        } else {
+                            println!("invalid peer");
+                        }
+                    }
+                    ["connect", target, id] if paired => {
+                        let access = swarm.behaviour().access.as_ref().expect("paired mode");
+                        match (port(target), id.parse::<PeerId>()) {
+                            (Ok(n), Ok(peer)) if access.allowed_peers().contains(&peer)
+                                && !swarm.is_connected(&peer) && budget.dial(own, n, Instant::now()) => {
+                                let addr = local(n).with(Protocol::P2p(peer));
+                                if let Err(e) = swarm.dial(addr) { println!("dial failed {e}"); }
+                            }
+                            _ => println!("connection denied or retry delay active"),
+                        }
+                    }
                     ["mine", count] => {
                         if let Some(n) = count.parse::<u16>().ok().filter(|n| (1..=100).contains(n)) {
                             for _ in 0..n {
@@ -114,7 +159,7 @@ async fn main() -> Result<(), String> {
                     ["pay", to] => {
                         if let Err(e) = port(to).and_then(|p| node.pay(p)) { println!("rejected {e}"); }
                     }
-                    _ => println!("commands: status | mine N | pay PORT | quit"),
+                    _ => println!("status | mine N | pay PORT | trust ID | connect PORT ID | revoke ID | quit"),
                 }
                 node.status(swarm.connected_peers().count());
             }
@@ -129,6 +174,9 @@ async fn main() -> Result<(), String> {
                 }
                 let peers: Vec<_> = swarm.connected_peers().copied().collect();
                 for peer in peers {
+                    if let Some(access) = swarm.behaviour().access.as_ref() {
+                        if !access.allowed_peers().contains(&peer) { continue; }
+                    }
                     busy.entry(peer).or_insert_with(|| {
                         let poll = downloads.entry(peer).or_default().poll(&node);
                         swarm.behaviour_mut().sync.send_request(&peer, poll)
@@ -137,6 +185,7 @@ async fn main() -> Result<(), String> {
             }
             event = swarm.select_next_some() => match event {
                 SwarmEvent::NewListenAddr { address, .. } => println!("ready {address} peer={}", swarm.local_peer_id()),
+                SwarmEvent::IncomingConnectionError { error, .. } if paired => println!("inbound-failed {error}"),
                 SwarmEvent::ConnectionClosed { peer_id, num_established: 0, .. } => {
                     budget.closed(&peer_id);
                     ports.remove(&peer_id);
@@ -152,6 +201,9 @@ async fn main() -> Result<(), String> {
                 SwarmEvent::Behaviour(NetworkEvent::Sync(rr::Event::Message { peer, message, .. })) => match message {
                     rr::Message::Request { request, channel, .. } => {
                         if !swarm.is_connected(&peer) { continue; }
+                        if let Some(access) = swarm.behaviour().access.as_ref() {
+                            if !access.allowed_peers().contains(&peer) { continue; }
+                        }
                         if !budget.allow(peer, Instant::now()) {
                             let _ = swarm.behaviour_mut().sync.send_response(channel, None);
                             continue;
@@ -162,7 +214,7 @@ async fn main() -> Result<(), String> {
                             continue;
                         }
                         let remote = request.port;
-                        let list = ports.values().copied().take(PEERS).collect();
+                        let list = if paired { Vec::new() } else { ports.values().copied().take(PEERS).collect() };
                         let answer = request.answer(&node, list).map_err(debug)?;
                         if answer.is_some() && (39000..39032).contains(&remote) && remote != own {
                             ports.insert(peer, remote);
@@ -181,6 +233,7 @@ async fn main() -> Result<(), String> {
                             downloads.remove(&peer);
                             continue;
                         }
+                        if paired { continue; }
                         // Only discover other sandbox ports, never arbitrary remote addresses.
                         for p in data.ports {
                             if p < own && !ports.values().any(|port| *port == p)
