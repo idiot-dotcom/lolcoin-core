@@ -32,15 +32,34 @@ impl JournaledStore {
         pending: &mut Vec<Vec<u8>>,
         limit: usize,
     ) -> Result<Outcome, Error> {
+        self.consider_suffix(0, blocks, now, pending, limit)
+    }
+
+    /// Rebuild the shared prefix locally. Only the suffix comes from the caller.
+    pub fn consider_suffix(
+        &mut self,
+        base: u64,
+        blocks: &[Vec<u8>],
+        now: u64,
+        pending: &mut Vec<Vec<u8>>,
+        limit: usize,
+    ) -> Result<Outcome, Error> {
         if self.store.stopped {
             return Err(Error::ReopenRequired);
         }
         let before = self.chain().checkpoint();
         let db = &self.store.db;
+        if base > before.height {
+            return Err(Error::Inconsistent);
+        }
+        let mut candidate = Branch::new()?;
         let mut active = Branch::new()?;
         for height in 1..=before.height {
             let block = self.block(height)?;
             active.append_at(&block, now)?;
+            if height <= base {
+                candidate.append_at(&block, now)?;
+            }
             let index = key(b'i', &height.to_be_bytes());
             super::require(db, &index, &active.chain().tip().hash())?;
         }
@@ -48,7 +67,6 @@ impl JournaledStore {
             return Err(Error::Inconsistent);
         }
 
-        let mut candidate = Branch::new()?;
         let mut headers = Vec::with_capacity(blocks.len());
         for block in blocks {
             candidate.append_at(block, now)?;
@@ -82,10 +100,10 @@ impl JournaledStore {
             let _ = pool.admit(tx);
         }
         let next = pool.into_ordered();
-        let start = fork.common_height as usize;
+        let start = (fork.common_height - base) as usize;
         for (i, header) in headers.iter().enumerate().skip(start) {
             let hash = header.hash();
-            let height = i as u64 + 1;
+            let height = base + i as u64 + 1;
             batch.put(key(b'b', &hash), &blocks[i]);
             batch.put(key(b'h', &hash), header.encode());
             batch.put(key(b'i', &height.to_be_bytes()), hash);

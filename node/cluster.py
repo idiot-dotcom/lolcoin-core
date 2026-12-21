@@ -16,6 +16,7 @@ live = []
 class Peer:
     def __init__(self, port, seed=None):
         self.port = port
+        self.ranges = []
         args = [exe, "--local-demo", str(port), str(port), start]
         if seed is not None:
             args.append(str(seed))
@@ -39,6 +40,8 @@ class Peer:
                 raise AssertionError(f"{self.port} exited: {self.proc.poll()}")
             if line.startswith(prefix):
                 return line
+            if line.startswith("range "):
+                self.ranges.append(tuple(map(int, re.findall(r"\d+", line))))
             print(self.port, line)
             if line.startswith("rejected"):
                 raise AssertionError(line)
@@ -77,6 +80,10 @@ with tempfile.TemporaryDirectory() as root:
         c = Peer(39002, 39001)
         for n in (a, b, c):
             n.wait(peers=2, height=100, tip=initial["tip"])
+        # A new peer must advance by bounded pages, not one full-history reply.
+        assert [(base, end) for base, end, _ in b.ranges] == [
+            (0, 32), (32, 64), (64, 96), (96, 100)
+        ], b.ranges
         assert a.command("pay 39002")["pending"] == "1"
         b.wait(pending=1)
         c.wait(pending=1)
@@ -92,7 +99,27 @@ with tempfile.TemporaryDirectory() as root:
         b = Peer(39001, 39000)
         for n in (a, b, c):
             n.wait(peers=2, height=102, pending=0, tip=final["tip"], utxos=final["utxos"])
-        print("PASS discovery, two signed transfers, seed loss, restart, common tip")
+        assert b.ranges == [(101, 102, 102)], b.ranges
+        print("PASS discovery, two signed transfers, seed loss, one-block catch-up")
+        for n in (a, b, c):
+            n.stop()
+
+        # Split at 102. A and B independently mine 36 and 35 blocks.
+        a = Peer(39000)
+        b = Peer(39001)
+        winner = a.command("mine 36")
+        loser = b.command("mine 35")
+        assert winner["height"] == "138" and loser["height"] == "137"
+        b.stop()
+        b = Peer(39001, 39000)
+        b.wait(height=138, tip=winner["tip"], pending=0)
+        assert len(b.ranges) == 1, b.ranges
+        base, end, height = b.ranges[0]
+        assert 0 < base <= 102 and end == height == 138 and end - base > 32
+        b.stop()
+        b = Peer(39001)
+        b.wait(height=138, tip=winner["tip"], peers=0)
+        print("PASS multi-page fork, atomic publication and durable restart")
     finally:
         for n in live.copy():
             if n.proc.poll() is None:
