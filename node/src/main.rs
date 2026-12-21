@@ -6,8 +6,8 @@ mod state;
 
 use libp2p::allow_block_list::{AllowedPeers, Behaviour};
 use libp2p::futures::StreamExt;
-use libp2p::multiaddr::Protocol;
 use libp2p::request_response::{self as rr, ProtocolSupport};
+use libp2p::swarm::dial_opts::DialOpts;
 use libp2p::swarm::{behaviour::toggle::Toggle, NetworkBehaviour, SwarmEvent};
 use libp2p::{noise, tcp, yamux, Multiaddr, PeerId, StreamProtocol, SwarmBuilder};
 use limits::{Budget, PEERS};
@@ -139,8 +139,13 @@ async fn main() -> Result<(), String> {
                         match (port(target), id.parse::<PeerId>()) {
                             (Ok(n), Ok(peer)) if access.allowed_peers().contains(&peer)
                                 && !swarm.is_connected(&peer) && budget.dial(own, n, Instant::now()) => {
-                                let addr = local(n).with(Protocol::P2p(peer));
-                                if let Err(e) = swarm.dial(addr) { println!("dial failed {e}"); }
+                                // Pin the authenticated peer, but never reuse the listener's
+                                // TCP tuple across rapid stop/start cycles on Windows.
+                                let opts = DialOpts::peer_id(peer)
+                                    .addresses(vec![local(n)])
+                                    .allocate_new_port()
+                                    .build();
+                                if let Err(e) = swarm.dial(opts) { println!("dial failed {e}"); }
                             }
                             _ => println!("connection denied or retry delay active"),
                         }
@@ -185,7 +190,11 @@ async fn main() -> Result<(), String> {
             }
             event = swarm.select_next_some() => match event {
                 SwarmEvent::NewListenAddr { address, .. } => println!("ready {address} peer={}", swarm.local_peer_id()),
-                SwarmEvent::IncomingConnectionError { error, .. } if paired => println!("inbound-failed {error}"),
+                SwarmEvent::IncomingConnectionError {
+                    error: libp2p::swarm::ListenError::Denied { cause }, ..
+                } if paired => println!("inbound-denied {cause}"),
+                SwarmEvent::IncomingConnectionError { error, .. } if paired => println!("inbound-error {error}"),
+                SwarmEvent::OutgoingConnectionError { error, .. } if paired => println!("outbound-error {error}"),
                 SwarmEvent::ConnectionClosed { peer_id, num_established: 0, .. } => {
                     budget.closed(&peer_id);
                     ports.remove(&peer_id);

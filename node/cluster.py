@@ -153,7 +153,7 @@ with tempfile.TemporaryDirectory() as root:
         assert y.peer_id != old
         y.command(f"trust {x.peer_id}")
         y.command(f"connect {x.port} {x.peer_id}")
-        x.expect("inbound-failed ")
+        x.expect("inbound-denied ")
         y.wait(height=2, tip=tip, peers=0)
         x.command(f"revoke {old}")
         x.command(f"trust {y.peer_id}")
