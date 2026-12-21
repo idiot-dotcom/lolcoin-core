@@ -44,10 +44,8 @@ async fn main() -> Result<(), String> {
     let config = rr::Config::default()
         .with_request_timeout(Duration::from_secs(8))
         .with_max_concurrent_streams(8);
-    let behaviour = rr::cbor::Behaviour::<Poll, Option<Page>>::new(
-        [(protocol, ProtocolSupport::Full)],
-        config,
-    );
+    let behaviour =
+        rr::cbor::Behaviour::<Poll, Option<Page>>::new([(protocol, ProtocolSupport::Full)], config);
     let mut swarm = SwarmBuilder::with_new_identity()
         .with_tokio()
         .with_tcp(
