@@ -111,6 +111,12 @@ impl Chain {
         self.history.tip()
     }
 
+    /// Only validated headers can serve as anchors for a range request.
+    pub fn hash_at(&self, height: u64) -> Option<Hash> {
+        let index = usize::try_from(height).ok()?;
+        self.history.headers.get(index).map(Header::hash)
+    }
+
     pub fn snapshot(&self) -> Snapshot<'_> {
         Snapshot {
             network: self.history.network_id(),

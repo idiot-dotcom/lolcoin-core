@@ -340,7 +340,13 @@ fn shorter_fork_restores_spent_coin_and_removes_stale_records() {
     let (mut store, status) = JournaledStore::open(&path, 7560).unwrap();
     assert_eq!(status, Recovery::Clean);
     let mut pending = Vec::new();
-    let change = store.consider_with_pool(&right, 7560, &mut pending, 1_000_000);
+    // A suffix that skips its first block cannot extend the selected anchor.
+    let bad = store.consider_suffix(105, &right[106..], 7560, &mut pending, 1_000_000);
+    assert!(matches!(bad, Err(Error::Block(_))));
+    assert_eq!(store.chain().checkpoint(), slow.checkpoint());
+    assert!(pending.is_empty());
+    // A sparse locator can select an anchor before the actual divergence.
+    let change = store.consider_suffix(100, &right[100..], 7560, &mut pending, 1_000_000);
     let Outcome::Switched(fork) = change.unwrap() else {
         panic!("shorter heavier history must win");
     };

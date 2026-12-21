@@ -10,7 +10,9 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const HISTORY: usize = 4 * BLOCK_LIMIT;
-const MAX_BLOCKS: usize = 4096;
+pub const PAGE_BLOCKS: usize = 32;
+pub const PAGE_BYTES: usize = BLOCK_LIMIT + 4;
+pub const MAX_BLOCKS: usize = 4096;
 const POOL: usize = 256_000;
 const MAX_PENDING: usize = 1024;
 
@@ -105,6 +107,26 @@ impl Node {
         Ok(Some(blocks))
     }
 
+    /// Read at most one page after a shared anchor. Leave room for a full block.
+    pub fn page(&self, base: u64) -> Result<Vec<u8>, Error> {
+        let mut bytes = Vec::new();
+        let height = self.store.chain().checkpoint().height;
+        let stop = height.min(base.saturating_add(PAGE_BLOCKS as u64));
+        for h in base.saturating_add(1)..=stop {
+            if !add(&mut bytes, &self.store.block(h)?, PAGE_BYTES) {
+                break;
+            }
+        }
+        Ok(bytes)
+    }
+
+    /// Check framing before buffering. The result is a cursor, not a validated tip.
+    pub fn page_end(bytes: &[u8]) -> Option<(u64, [u8; 32])> {
+        let blocks = records(bytes, PAGE_BYTES, PAGE_BLOCKS, HEADER_SIZE)?;
+        let hash = lolcoin_core::devnet::v2::block_hash(blocks.last()?)?;
+        Some((blocks.len() as u64, hash))
+    }
+
     pub fn transactions(&self) -> Vec<u8> {
         let mut pending = Vec::new();
         for tx in self.pending.iter().take(MAX_PENDING) {
@@ -122,6 +144,16 @@ impl Node {
         pending: &[u8],
         expected: [u8; 32],
     ) -> Result<bool, Error> {
+        self.receive_suffix(0, history, pending, expected)
+    }
+
+    pub fn receive_suffix(
+        &mut self,
+        base: u64,
+        history: &[u8],
+        pending: &[u8],
+        expected: [u8; 32],
+    ) -> Result<bool, Error> {
         let Some(blocks) = records(history, HISTORY, MAX_BLOCKS, HEADER_SIZE) else {
             return Ok(false);
         };
@@ -135,7 +167,7 @@ impl Node {
             let now = clock(self.start);
             match self
                 .store
-                .consider_with_pool(&blocks, now, &mut self.pending, POOL)
+                .consider_suffix(base, &blocks, now, &mut self.pending, POOL)
             {
                 Ok(Outcome::Switched(fork)) => println!(
                     "sync common={} attached={}",

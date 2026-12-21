@@ -21,8 +21,14 @@ python cluster.py
 
 На первом введите `mine 100`, дождитесь совпадения `status` и введите `pay 39002`. Когда на втором появится `pending=1`, выполните на нём `mine 1`. Сравните `tip` в трёх терминалах. Выход по `quit`. Неподтверждённая очередь не сохраняется.
 
+## Синхронизация по частям
+
+Версия локального обмена `/lolcoin/local/v2/draft1/2` требует обновить оба процесса. Узел передаёт высоты и хеши недавних блоков, затем более редкие точки вплоть до Genesis. Сосед выбирает первую совпавшую точку и отправляет до 32 блоков, максимум 1 000 004 байта с префиксами длины. Обычное продолжение фиксируется постранично. Для конкурирующей ветки узел накапливает продолжение до заявленной вершины и проверяет его перед единственной сменой ветки. Общую часть читает из своей базы. Тайм-аут, разрыв связи или смена местной вершины сбрасывают незавершённую загрузку.
+
+Лимит на буфер конкурирующей ветки от выбранной точки — 4 000 000 байт и 4096 блоков на соседа. При превышении узел не переключается. Это ограничение прототипа, не правило консенсуса. Проверка на диске пока повторно обходит всю историю. Файловый импорт и экспорт не менялись.
+
 ## Scope
 
-Local trusted processes only. No real funds. Each participant's signing key is public. TCP on 127.0.0.1, ports 39000–39031, Noise, Yamux and CBOR request/response. A seed introduces other local ports. A fresh transport identity is generated per process. The polling interval is 800 ms. The transport requests a complete bounded history on a tip mismatch, plus pending transfers. No peer-supplied work is trusted. The lab replays blocks and compares cumulative work locally. Same start and network ID are required. Maximum 4096 blocks, 4 MB framed history, 256 KB volatile mempool. No incremental range sync, persistent side branches, independent v2 genesis, LAN deployment or public network protection.
+Local trusted processes only. No real funds. Each participant's signing key is public. TCP on 127.0.0.1, ports 39000–39031, Noise, Yamux and CBOR request/response. A seed introduces other local ports. A fresh transport identity is generated per process. The polling interval is 800 ms. The draft1/2 protocol uses block locators and pages of at most 32 blocks or 1,000,004 framed bytes, plus pending transfers. Ordinary extensions commit by page. Competing branches are staged until the advertised tip. Disconnects, timeouts and local head changes invalidate partial downloads. No peer-supplied work is trusted. The lab replays blocks and compares cumulative work locally. Same start and network ID are required. At most 4096 blocks and 4 MB per staged fork from the matched anchor. Local replay still scales with history. The volatile pool holds 256 KB. No persistent side branches, independent v2 genesis, LAN deployment or public network protection.
 
 Build and run cluster.py as above. For manual testing, use the same numeric start (Unix time minus 9000 seconds) in three shells and the commands above. Mine 100 blocks on the first node, wait for matching status, then pay 39002. Mine one block on the second after it shows pending=1. Check all three tips and quit.
