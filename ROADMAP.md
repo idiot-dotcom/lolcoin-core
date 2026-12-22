@@ -43,8 +43,11 @@
 - [x] Лимиты соединений, запросов и сообщений в локальной сети, изоляция разных запусков / Local connection, request and message limits and lab isolation
 - [x] [Явный допуск по PeerId](node/README.md), отзыв и повторное подключение / Local opt-in pairing, revocation and identity replacement
 - [ ] Защита внешней сети и продолжение глубоких веток / Public network safeguards and deep fork handling
-- [ ] Отдельный Genesis v2, домен подписи и испытание на нескольких компьютерах / Independent v2 genesis, signing domain and multi-host trials
-- [ ] Адреса Bech32m, HD-кошелёк и резервные копии / Addresses, HD wallet and backup
+- [x] [Закрытая Devnet v2](docs/CLOSED_V2.md) — отдельный Genesis, ID сети, база и домен подписи / Isolated genesis, storage and signing domain
+- [x] Постоянный PeerId, адресная книга и переподключение на localhost / Persistent identity, peer book and loopback redial
+- [ ] Испытания на нескольких компьютерах / Multi-host trials
+- [x] [Bech32m loldev](wallet/README.md) и адрес награды / Single-key payout address
+- [ ] HD-кошелёк и резервные копии / HD wallet and backup
 - [ ] Интеграция, регрессия и ретест открытых дефектов / Integration, regression and defect retests
 
 [src/policy.rs](src/policy.rs) принимает ровно M подписей по возрастающим индексам из N отсортированных уникальных ключей. Высота и MTP предыдущей цепочки проверяются включительно, зрелость награды дополнительно. Это эксперимент. Контекст можно получить из Chain и Mempool для следующего блока. Формат v1 не изменён.

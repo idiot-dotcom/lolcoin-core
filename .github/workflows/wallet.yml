@@ -1,0 +1,32 @@
+name: Devnet address and genesis
+on:
+  pull_request:
+    paths:
+      - 'wallet/**'
+      - 'src/**'
+      - 'Cargo.*'
+      - '.github/workflows/wallet.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+defaults:
+  run:
+    working-directory: wallet
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+      - run: cargo +1.100.1 fmt --all -- --check
+      - run: cargo +1.100.1 clippy --locked --all-targets -- -D warnings
+      - run: cargo +1.100.1 test --locked
+      - run: |
+          set -euo pipefail
+          key=d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a
+          address=loldev16adfsqvzky9t042tlmfujeq88g8wzuhnm2nzxfd0qgdx3ac82ydq2mkmrr
+          test "$(cargo +1.100.1 run --locked -- encode "$key")" = "$address"
+          test "$(cargo +1.100.1 run --locked -- decode "$address")" = "$key"
+          cargo +1.100.1 run --locked --example genesis_preview | python3 verify.py

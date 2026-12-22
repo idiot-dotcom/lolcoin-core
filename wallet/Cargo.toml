@@ -1,0 +1,10 @@
+[package]
+name = "lolcoin-address"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT"
+
+[dependencies]
+bech32 = "0.11"
+lolcoin-core = { path = ".." }

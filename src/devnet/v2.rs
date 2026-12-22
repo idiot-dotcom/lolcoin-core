@@ -13,6 +13,18 @@ use crate::wire_v2::Output;
 use crate::BLOCK_SUBSIDY;
 use sha2::{Digest, Sha256};
 
+/// Closed Devnet v2. The original lab keeps its v1 anchor.
+pub const NETWORK_ID: Hash = [
+    0x00, 0xba, 0xe9, 0xd7, 0x8a, 0x77, 0x70, 0x80, 0x65, 0xab, 0x89, 0x01, 0xa9, 0x48, 0xf0, 0x5b,
+    0x7b, 0x88, 0xf9, 0xe5, 0x23, 0x02, 0x99, 0x18, 0x93, 0x0f, 0x9f, 0xc4, 0x18, 0x93, 0xc2, 0x7a,
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    Lab,
+    Closed,
+}
+
 const REWARD: [u8; 5] = [0, 0, 0, 2, 1];
 
 #[derive(Debug, PartialEq, Eq)]
@@ -101,10 +113,42 @@ fn reward(bytes: &[u8], height: u64, network: Hash) -> Result<(OutPoint, Coin), 
 
 impl Chain {
     pub fn new() -> Result<Self, Error> {
+        Self::start(Origin::Lab)
+    }
+
+    pub fn start(origin: Origin) -> Result<Self, Error> {
+        let history = match origin {
+            Origin::Lab => super::Chain::new().map_err(Error::Header)?,
+            Origin::Closed => {
+                let genesis = Header {
+                    version: 2,
+                    previous_hash: [0; 32],
+                    root: merkle_root([0; 32], &[]).map_err(|_| Error::Root)?,
+                    timestamp: 0,
+                    nonce: 258,
+                };
+                if genesis.hash() != NETWORK_ID || NETWORK_ID > crate::genesis::DEVNET_POW_LIMIT {
+                    return Err(Error::Root);
+                }
+                super::Chain {
+                    network: NETWORK_ID,
+                    headers: vec![genesis],
+                    coins: Default::default(),
+                }
+            }
+        };
         Ok(Self {
-            history: super::Chain::new().map_err(Error::Header)?,
+            history,
             coins: Utxos::new(),
         })
+    }
+
+    pub fn origin(&self) -> Origin {
+        if self.history.network_id() == NETWORK_ID {
+            Origin::Closed
+        } else {
+            Origin::Lab
+        }
     }
 
     pub fn tip(&self) -> &Header {

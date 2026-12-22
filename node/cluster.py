@@ -11,6 +11,9 @@ import time
 exe = pathlib.Path("target/debug/lolcoin-node" + (".exe" if sys.platform == "win32" else "")).resolve()
 start = str(int(time.time()) - 9000)
 live = []
+# Public test vector only. Never use as an operator payout address.
+address = "loldev16adfsqvzky9t042tlmfujeq88g8wzuhnm2nzxfd0qgdx3ac82ydq2mkmrr"
+genesis = "00bae9d78a77708065ab8901a948f05b7b88f9e523029918930f9fc41893c27a"
 isolated = threading.Event()
 
 
@@ -19,7 +22,10 @@ class Peer:
         self.port = port
         self.ranges = []
         args = [exe, "--local-demo", str(port), str(port), epoch]
-        if seed is not None:
+        if seed == "--closed":
+            args[1] = "--devnet-v2"
+            args.append(address)
+        elif seed is not None:
             args.append(str(seed))
         self.proc = subprocess.Popen(args, cwd=root, text=True, stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -160,6 +166,54 @@ with tempfile.TemporaryDirectory() as root:
         x.command(f"connect {y.port} {y.peer_id}")
         y.wait(height=3, tip=newer, peers=1)
         print("PASS paired sync, revocation, changed identity refused and re-paired")
+        x.stop()
+        y.stop()
+
+        # A saved pin survives both restarts. No CLI dial or discovery.
+        left = Peer(39020, "--closed")
+        right = Peer(39021, "--closed")
+        left.wait(height=0, tip=genesis, utxos=0)
+        ids = left.peer_id, right.peer_id
+        for here, there in ((left, right), (right, left)):
+            here.command(f"trust {there.peer_id}")
+            here.command(f"remember {there.port} {there.peer_id}")
+        left.wait(peers=1)
+        right.stop()
+        left.wait(peers=0)
+        last = left.command("mine 2")["tip"]
+        left.stop()
+        left = Peer(39020, "--closed")
+        right = Peer(39021, "--closed")
+        assert (left.peer_id, right.peer_id) == ids
+        right.wait(height=2, tip=last, peers=1)
+        left.command(f"revoke {right.peer_id}")
+        right.wait(peers=0)
+        left.stop()
+        right.stop()
+        left = Peer(39020, "--closed")
+        right = Peer(39021, "--closed")
+        left.expect("inbound-denied ")
+        left.wait(peers=0)
+        right.stop()
+        left.stop()
+
+        for args in (["--local-demo", "39020", "39020", start],
+                     ["--devnet-v2", "39000", "39000", start, address]):
+            result = subprocess.run([exe, *args], cwd=root, capture_output=True,
+                                    text=True, timeout=15)
+            assert result.returncode != 0 and "ready " not in result.stdout
+        print("PASS isolated genesis, network-specific database markers")
+
+        # Never silently generate a new key for an incomplete profile.
+        key = pathlib.Path(root, "39020", "local-transport", "identity.pb")
+        if sys.platform != "win32":
+            assert key.stat().st_mode & 0o077 == 0
+        key.write_bytes(b"invalid")
+        result = subprocess.run([exe, "--devnet-v2", "39020", "39020", start, address],
+                                cwd=root, capture_output=True, text=True, timeout=15)
+        assert result.returncode != 0 and "invalid transport key" in result.stderr
+        assert key.read_bytes() == b"invalid"
+        print("PASS persistent identities, pinned redial, durable revocation, corrupt key refusal")
     finally:
         for n in live.copy():
             if n.proc.poll() is None:

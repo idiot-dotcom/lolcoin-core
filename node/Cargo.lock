@@ -223,6 +223,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
 
 [[package]]
+name = "bech32"
+version = "0.11.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32637268377fc7b10a8c6d51de3e7fba1ce5dd371a96e342b34e6078db558e7f"
+
+[[package]]
 name = "bindgen"
 version = "0.72.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1839,6 +1845,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
+name = "lolcoin-address"
+version = "0.1.0"
+dependencies = [
+ "bech32",
+ "lolcoin-core",
+]
+
+[[package]]
 name = "lolcoin-core"
 version = "0.1.0"
 dependencies = [
@@ -1852,10 +1866,12 @@ name = "lolcoin-node"
 version = "0.1.0"
 dependencies = [
  "libp2p",
+ "lolcoin-address",
  "lolcoin-storage",
  "serde",
  "serde_bytes",
  "tokio",
+ "zeroize",
 ]
 
 [[package]]

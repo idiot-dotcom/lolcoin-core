@@ -1,5 +1,7 @@
 # LOLCOIN · Три локальных узла / Three local peers
 
+## Лаборатория по умолчанию / Default lab
+
 Только изолированные испытания на одном компьютере. Ключи участников публичны, они зависят от номера порта. Не используйте реальные средства, секреты или важные базы. В прототипе общий Genesis с v1. Это не активация сетевой Devnet. Транспортные PeerId создаются заново при старте.
 
 Из каталога node с Rust 1.100.1, LLVM, libclang, C++ и Python 3 выполните
@@ -60,3 +62,17 @@ The transport admits eight connections, at most six inbound and one per PeerId. 
 Use --paired instead of a seed port to start with an empty allowlist. Compare the PeerIds from both ready lines through a trusted channel. Enter trust OTHER_ID on each side, then connect OTHER_PORT OTHER_ID on one side. A dial pins the expected PeerId and uses a fresh outgoing TCP port. Revoke with revoke OTHER_ID. Both the allowlist and the transport identity are ephemeral. Discovery and automatic dials are disabled in paired mode. Payment keys remain public.
 
 Build and run cluster.py as above. For manual testing, use the same numeric start (Unix time minus 9000 seconds) in three shells and the commands above. Mine 100 blocks on the first node, wait for matching status, then pay 39002. Mine one block on the second after it shows pending=1. Check all three tips and quit.
+
+## Закрытая Devnet v2 / Closed Devnet v2
+
+Сборка из node. Запускайте каждый процесс со своим новым закрытым каталогом, портом 39000–39031 и адресом [loldev](../wallet/README.md) под вашим контролем. Укажите одинаковое время запуска в Unix-секундах. Сеть доступна только на 127.0.0.1.
+
+```text
+lolcoin-node --devnet-v2 DIR PORT START_UNIX LOLDEV_ADDRESS
+```
+
+Сверьте PeerId отдельно. На каждой стороне выполните `trust ID`, затем `remember PORT ID` с портом и идентификатором второго узла. Проверьте `known` и `status`. После соединения выполните `mine 2` на одной стороне и сравните вершины. `revoke ID` удаляет постоянное разрешение и отключает соседа. Одиночный trust действует до остановки процесса. Команда pay по номеру порта отключена.
+
+Режим `--local-demo DIR PORT START_UNIX --profile` добавляет такую же адресную книгу старой лаборатории. Режим --paired остаётся временным. Файл local-transport/identity.pb содержит незашифрованный закрытый ключ транспорта. Ограничьте доступ к каталогу текущим пользователем до запуска, особенно на Windows, где наследуются ACL. Не публикуйте каталог, не храните в синхронизируемой папке. При повреждении профиля остановите узел и восстановите собственную проверенную копию. После ошибки записи проверьте peers и peers.new до перезапуска.
+
+Use fresh private directories, the same start time and your own payout address. Verify PeerIds independently, then trust and remember each other. Only remembered peers survive restart and are retried. Revoke removes the pin. Protect the unencrypted transport key with owner-only directory permissions, including inherited Windows ACLs. No remote listeners, port payments or wallet key management in closed mode.

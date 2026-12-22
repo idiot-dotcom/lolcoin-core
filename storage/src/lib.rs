@@ -8,7 +8,7 @@ mod switch;
 pub use journal::{JournaledStore, Recovery};
 
 use lolcoin_core::devnet::v2::replay::Checkpoint;
-use lolcoin_core::devnet::v2::{BlockUpdate, Chain, Error as BlockError};
+use lolcoin_core::devnet::v2::{BlockUpdate, Chain, Error as BlockError, Origin};
 use lolcoin_core::transfer::OutPoint;
 use lolcoin_core::utxo_v2::Coin;
 use rocksdb::{Options, WriteBatch, WriteOptions, DB};
@@ -121,11 +121,11 @@ pub struct Store {
 impl Store {
     /// Refuse existing directories, including an empty or damaged database.
     pub fn create(path: &Path) -> Result<Self, Error> {
-        Self::initialize(path, PLAIN)
+        Self::initialize(path, PLAIN, Origin::Lab)
     }
 
-    fn initialize(path: &Path, schema: &[u8]) -> Result<Self, Error> {
-        let chain = Chain::new()?;
+    fn initialize(path: &Path, schema: &[u8], origin: Origin) -> Result<Self, Error> {
+        let chain = Chain::start(origin)?;
         std::fs::create_dir(path).map_err(Error::Directory)?;
         let mut options = Options::default();
         options.create_if_missing(true);
@@ -148,11 +148,17 @@ impl Store {
     /// Revalidate every block against an independently supplied checkpoint.
     pub fn open(path: &Path, expected: Checkpoint, now: u64) -> Result<Self, Error> {
         let db = DB::open(&Options::default(), path)?;
-        Self::verify(db, expected, now, PLAIN)
+        Self::verify(db, expected, now, PLAIN, Origin::Lab)
     }
 
-    fn verify(db: DB, expected: Checkpoint, now: u64, mode: &[u8]) -> Result<Self, Error> {
-        let mut chain = Chain::new()?;
+    fn verify(
+        db: DB,
+        expected: Checkpoint,
+        now: u64,
+        mode: &[u8],
+        origin: Origin,
+    ) -> Result<Self, Error> {
+        let mut chain = Chain::start(origin)?;
         if expected.network != chain.checkpoint().network {
             return Err(Error::Inconsistent);
         }

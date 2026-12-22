@@ -17,3 +17,4 @@ jobs:
       - run: cd fuzz && cargo metadata --locked --format-version 1 > /dev/null && cargo audit
       - run: cd storage && cargo metadata --locked --format-version 1 > /dev/null && cargo audit
       - run: cd node && cargo metadata --locked --format-version 1 > /dev/null && cargo audit
+      - run: cd wallet && cargo metadata --locked --format-version 1 > /dev/null && cargo audit

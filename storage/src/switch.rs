@@ -52,8 +52,8 @@ impl JournaledStore {
         if base > before.height {
             return Err(Error::Inconsistent);
         }
-        let mut candidate = Branch::new()?;
-        let mut active = Branch::new()?;
+        let mut candidate = Branch::start(self.chain().origin())?;
+        let mut active = Branch::start(self.chain().origin())?;
         for height in 1..=before.height {
             let block = self.block(height)?;
             active.append_at(&block, now)?;
