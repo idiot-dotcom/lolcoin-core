@@ -1,8 +1,8 @@
 # Закрытая Devnet v2 / Closed Devnet v2
 
-Решение владельца от 22 декабря 2026 года касается только закрытой Devnet v2. Текущий транспорт ограничен loopback. Активация Testnet и Mainnet в решение не входит.
+Решение владельца от 22 декабря 2026 года касается только закрытой Devnet v2. По умолчанию используется loopback, для частного сегмента предусмотрен явный параметр --lan. Активация Testnet и Mainnet в решение не входит.
 
-Owner-approved for closed Devnet only. Loopback transport first. No Testnet or Mainnet activation.
+Owner-approved for closed Devnet only. Loopback by default, optional private LAN. No Testnet or Mainnet activation.
 
 ## Начальное состояние / Chain identity
 
@@ -19,7 +19,7 @@ Owner-approved for closed Devnet only. Loopback transport first. No Testnet or M
 
 ## Implementation boundaries
 
-The 84-byte header hash is the network ID in wire order. Height zero has no coins or work. Signed transfers bind the ID, previous amounts and policies, and the signing input index. The block commits to full signed records. Equal work retains the current tip. The node selects the origin before journal recovery and rebuilds both branches from that origin. No transfer of state from the old lab. Mining accepts a public payout address. Wallet secrets and multi-host operation are separate work.
+The 84-byte header hash is the network ID in wire order. Height zero has no coins or work. Signed transfers bind the ID, previous amounts and policies, and the signing input index. The block commits to full signed records. Equal work retains the current tip. The node selects the origin before journal recovery and rebuilds both branches from that origin. No transfer of state from the old lab. Mining accepts a public payout address. Wallet secrets and physical multi-host trials are separate work.
 
 ## Технические ориентиры / References
 

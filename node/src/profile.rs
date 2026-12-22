@@ -1,10 +1,11 @@
-//! Local-only transport identity and operator-provided dial targets.
+//! Persistent transport identity and operator-provided dial targets.
 //! The node already holds the exclusive RocksDB lock on this directory.
-use crate::{debug, port, PeerId, PEERS};
+use crate::{debug, link::Link, PeerId, PEERS};
 use libp2p::identity::Keypair;
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
+use std::net::SocketAddrV4;
 use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 
@@ -53,11 +54,11 @@ fn read(path: &Path) -> Result<Zeroizing<Vec<u8>>, String> {
 pub struct Profile {
     dir: PathBuf,
     id: PeerId,
-    pub targets: BTreeMap<PeerId, u16>,
+    pub targets: BTreeMap<PeerId, SocketAddrV4>,
 }
 
 impl Profile {
-    pub fn open(root: &Path, own: u16) -> Result<(Keypair, Self), String> {
+    pub fn open(root: &Path, own: u16, link: Link) -> Result<(Keypair, Self), String> {
         let dir = root.join("local-transport");
         let key = dir.join("identity.pb");
         let book = dir.join("peers");
@@ -86,15 +87,15 @@ impl Profile {
         if lines.next() != Some(id.to_string().as_str()) {
             return Err("peer book belongs to another identity".into());
         }
-        let mut targets = BTreeMap::new();
+        let mut targets = BTreeMap::<PeerId, SocketAddrV4>::new();
         for line in lines {
             let (address, remote) = line.split_once(' ').ok_or("invalid peer entry")?;
-            let n = port(address)?;
+            let n = link.target(address)?;
             let peer = remote.parse::<PeerId>().map_err(debug)?;
             if peer == id
-                || n == own
+                || n.port() == own
                 || targets.len() >= PEERS
-                || targets.values().any(|p| *p == n)
+                || targets.values().any(|p| p.port() == n.port())
                 || targets.insert(peer, n).is_some()
             {
                 return Err("invalid peer book".into());
@@ -103,11 +104,11 @@ impl Profile {
         Ok((pair, Self { dir, id, targets }))
     }
 
-    pub fn set(&mut self, peer: PeerId, target: Option<u16>) -> Result<(), String> {
+    pub fn set(&mut self, peer: PeerId, target: Option<SocketAddrV4>) -> Result<(), String> {
         let mut next = self.targets.clone();
         next.remove(&peer);
         if let Some(n) = target {
-            if next.len() >= PEERS || next.values().any(|p| *p == n) {
+            if next.len() >= PEERS || next.values().any(|p| p.port() == n.port()) {
                 return Err("peer book full or port already pinned".into());
             }
             next.insert(peer, n);
@@ -117,7 +118,12 @@ impl Profile {
         }
         let mut text = format!("{}\n", self.id);
         for (id, n) in &next {
-            text.push_str(&format!("{n} {id}\n"));
+            let address = if n.ip().is_loopback() {
+                n.port().to_string()
+            } else {
+                n.to_string()
+            };
+            text.push_str(&format!("{address} {id}\n"));
         }
         let tmp = self.dir.join("peers.new");
         create(&tmp, text.as_bytes())?;

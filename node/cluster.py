@@ -18,7 +18,7 @@ isolated = threading.Event()
 
 
 class Peer:
-    def __init__(self, port, seed=None, epoch=start):
+    def __init__(self, port, seed=None, epoch=start, lan=None):
         self.port = port
         self.ranges = []
         args = [exe, "--local-demo", str(port), str(port), epoch]
@@ -27,12 +27,23 @@ class Peer:
             args.append(address)
         elif seed is not None:
             args.append(str(seed))
+        if lan is not None:
+            ip, network = lan
+            args = ["docker", "run", "--rm", "-i", "--network", network, "--ip", ip,
+                    "--name", f"{network}-{port}", "--cap-drop=ALL", "--user", "1000:1000",
+                    "--security-opt=no-new-privileges", "--read-only", "--tmpfs", "/tmp:mode=1777",
+                    "--mount", f"type=bind,src={exe},dst=/node,readonly",
+                    "ubuntu:24.04", "/node", "--devnet-v2", "/tmp/chain", str(port),
+                    epoch, address, "--lan", ip]
         self.proc = subprocess.Popen(args, cwd=root, text=True, stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         live.append(self)
         self.lines = queue.Queue()
         threading.Thread(target=self.read, daemon=True).start()
-        self.peer_id = self.expect("ready ").split("peer=")[1]
+        ready = self.expect("ready ")
+        if lan is not None:
+            assert f"/ip4/{ip}/tcp/{port} " in ready, ready
+        self.peer_id = ready.split("peer=")[1]
 
     def read(self):
         for line in self.proc.stdout:
@@ -80,8 +91,37 @@ class Peer:
         live.remove(self)
 
 
+def isolated_lan():
+    network = "lolcoin-closed-ci"
+    ips = ("10.77.31.2", "10.77.31.3")
+    subprocess.run(["docker", "network", "create", "--internal",
+                    "--subnet=10.77.31.0/24", network], check=True)
+    try:
+        first = Peer(39022, lan=(ips[0], network))
+        second = Peer(39023, lan=(ips[1], network))
+        tip = first.command("mine 3")["tip"]
+        for here, there, ip in ((first, second, ips[1]), (second, first, ips[0])):
+            here.command(f"trust {there.peer_id}")
+            here.command(f"remember {ip}:{there.port} {there.peer_id}")
+        second.wait(height=3, tip=tip, utxos=3, peers=1)
+        second.command(f"revoke {first.peer_id}")
+        first.wait(peers=0)
+        second.wait(peers=0)
+        second.stop()
+        first.stop()
+        print("PASS isolated private IPv4 peers, closed v2 mining, sync and revocation")
+    finally:
+        for port in (39022, 39023):
+            subprocess.run(["docker", "rm", "-f", f"{network}-{port}"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(["docker", "network", "rm", network], check=True)
+
+
 with tempfile.TemporaryDirectory() as root:
     try:
+        if sys.argv[1:] == ["--lan"]:
+            isolated_lan()
+            sys.exit(0)
         a = Peer(39000)
         initial = a.command("mine 100")
         assert initial["height"] == "100"
@@ -202,7 +242,16 @@ with tempfile.TemporaryDirectory() as root:
             result = subprocess.run([exe, *args], cwd=root, capture_output=True,
                                     text=True, timeout=15)
             assert result.returncode != 0 and "ready " not in result.stdout
-        print("PASS isolated genesis, network-specific database markers")
+        # A copied start marker must not bypass the journal's network check.
+        lab = pathlib.Path(root, "39000")
+        (lab / "closed-v2-start").write_bytes((lab / "lab-start").read_bytes())
+        result = subprocess.run([exe, "--devnet-v2", "39000", "39000", start, address],
+                                cwd=root, capture_output=True, text=True, timeout=15)
+        assert result.returncode != 0 and "Inconsistent" in result.stderr, result
+        original = Peer(39000)
+        original.wait(height=138, tip=winner["tip"])
+        original.stop()
+        print("PASS isolated genesis, database markers and cross-network journal refusal")
 
         # Never silently generate a new key for an incomplete profile.
         key = pathlib.Path(root, "39020", "local-transport", "identity.pb")
