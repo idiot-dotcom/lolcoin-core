@@ -1,7 +1,9 @@
 #![forbid(unsafe_code)]
-//! Opt-in local v2 laboratory. No public listeners or arbitrary destination addresses.
+//! Loopback lab and explicitly paired private Devnet v2.
 
 mod limits;
+mod link;
+mod profile;
 mod state;
 
 use libp2p::allow_block_list::{AllowedPeers, Behaviour};
@@ -46,20 +48,45 @@ fn debug(e: impl std::fmt::Debug) -> String {
 #[tokio::main]
 async fn main() -> Result<(), String> {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    if !(4..=5).contains(&args.len()) || args[0] != "--local-demo" {
-        return Err("--local-demo DIR PORT START_UNIX [SEED_PORT | --paired]".into());
+    let closed = args.first().is_some_and(|s| s == "--devnet-v2");
+    if closed && !matches!(args.len(), 5 | 7) {
+        return Err("--devnet-v2 DIR PORT START_UNIX LOLDEV_ADDRESS [--lan IP]".into());
     }
+    if !closed && (!(4..=5).contains(&args.len()) || args[0] != "--local-demo") {
+        return Err("--local-demo DIR PORT START_UNIX [SEED_PORT | --paired | --profile]".into());
+    }
+    let link = link::Link::parse(args.get(5..).unwrap_or_default())?;
     let own = port(&args[2])?;
     let start = args[3].parse::<u64>().map_err(debug)?;
-    let paired = args.get(4).is_some_and(|s| s == "--paired");
+    let persistent = closed || args.get(4).is_some_and(|s| s == "--profile");
+    let paired = persistent || args.get(4).is_some_and(|s| s == "--paired");
     let seed = match args.get(4) {
         Some(s) if !paired => Some(port(s)?),
         _ => None,
     };
-    // Each session starts with a fresh Noise identity and an empty allowlist.
-    let access = paired.then(Behaviour::<AllowedPeers>::default);
-    let mut node = Node::launch(Path::new(&args[1]), own, start)?;
-    let protocol = StreamProtocol::new("/lolcoin/local/v2/draft1/2");
+    let root = Path::new(&args[1]);
+    let mut node = if closed {
+        let key = lolcoin_address::decode(&args[4])?;
+        Node::closed(root, own, start, key)?
+    } else {
+        Node::launch(root, own, start)?
+    };
+    let mut access = paired.then(Behaviour::<AllowedPeers>::default);
+    let (key, mut profile) = if persistent {
+        let (key, saved) = profile::Profile::open(root, own, link)?;
+        let allowed = access.as_mut().expect("profile requires paired mode");
+        for peer in saved.targets.keys() {
+            allowed.allow_peer(*peer);
+        }
+        (key, Some(saved))
+    } else {
+        (libp2p::identity::Keypair::generate_ed25519(), None)
+    };
+    let protocol = if closed {
+        StreamProtocol::new("/lolcoin/closed/v2/1")
+    } else {
+        StreamProtocol::new("/lolcoin/local/v2/draft1/2")
+    };
     let config = rr::Config::default()
         .with_request_timeout(Duration::from_secs(8))
         .with_max_concurrent_streams(4);
@@ -72,7 +99,7 @@ async fn main() -> Result<(), String> {
         access: Toggle::from(access),
         sync: rr::Behaviour::with_codec(codec, protocols, config),
     };
-    let mut swarm = SwarmBuilder::with_new_identity()
+    let mut swarm = SwarmBuilder::with_existing_identity(key)
         .with_tokio()
         .with_tcp(
             tcp::Config::default(),
@@ -87,7 +114,7 @@ async fn main() -> Result<(), String> {
                 .with_max_negotiating_inbound_streams(8)
         })
         .build();
-    swarm.listen_on(local(own)).map_err(debug)?;
+    swarm.listen_on(link.listen(own)).map_err(debug)?;
     let mut budget = Budget::default();
     let mut ports = HashMap::new();
     let mut downloads = HashMap::<_, Download>::new();
@@ -121,9 +148,28 @@ async fn main() -> Result<(), String> {
                             _ => println!("trust denied"),
                         }
                     }
+                    ["remember", target, id] if persistent => {
+                        let allowed = swarm.behaviour().access.as_ref().expect("profile");
+                        match (link.target(target), id.parse::<PeerId>()) {
+                            (Ok(n), Ok(peer)) if n.port() != own && allowed.allowed_peers().contains(&peer) => {
+                                let saved = profile.as_mut().expect("profile");
+                                saved.set(peer, Some(n))?;
+                                println!("remembered {n} {peer}");
+                            }
+                            _ => println!("remember denied"),
+                        }
+                    }
+                    ["known"] if persistent => {
+                        for (id, n) in &profile.as_ref().expect("profile").targets {
+                            println!("known {n} {id}");
+                        }
+                    }
                     ["revoke", id] if paired => {
                         if let Ok(peer) = id.parse::<PeerId>() {
                             let access = swarm.behaviour_mut().access.as_mut().expect("paired mode");
+                            if let Some(saved) = &mut profile {
+                                saved.set(peer, None)?;
+                            }
                             access.disallow_peer(peer);
                             busy.remove(&peer);
                             downloads.remove(&peer);
@@ -136,13 +182,13 @@ async fn main() -> Result<(), String> {
                     }
                     ["connect", target, id] if paired => {
                         let access = swarm.behaviour().access.as_ref().expect("paired mode");
-                        match (port(target), id.parse::<PeerId>()) {
+                        match (link.target(target), id.parse::<PeerId>()) {
                             (Ok(n), Ok(peer)) if access.allowed_peers().contains(&peer)
-                                && !swarm.is_connected(&peer) && budget.dial(own, n, Instant::now()) => {
+                                && !swarm.is_connected(&peer) && budget.dial(own, n.port(), Instant::now()) => {
                                 // Pin the authenticated peer, but never reuse the listener's
                                 // TCP tuple across rapid stop/start cycles on Windows.
                                 let opts = DialOpts::peer_id(peer)
-                                    .addresses(vec![local(n)])
+                                    .addresses(vec![link::destination(n)])
                                     .allocate_new_port()
                                     .build();
                                 if let Err(e) = swarm.dial(opts) { println!("dial failed {e}"); }
@@ -161,14 +207,26 @@ async fn main() -> Result<(), String> {
                             }
                         } else { println!("expected 1..100"); }
                     }
+                    ["pay", _] if closed => println!("demo payments disabled"),
                     ["pay", to] => {
                         if let Err(e) = port(to).and_then(|p| node.pay(p)) { println!("rejected {e}"); }
                     }
-                    _ => println!("status | mine N | pay PORT | trust ID | connect PORT ID | revoke ID | quit"),
+                    _ => println!("status | mine N | pay PORT | trust ID | connect PORT ID | remember PORT ID | known | revoke ID | quit"),
                 }
                 node.status(swarm.connected_peers().count());
             }
             _ = tick.tick() => {
+                if let Some(saved) = &profile {
+                    for (&peer, &n) in &saved.targets {
+                        if !swarm.is_connected(&peer) && budget.dial(own, n.port(), Instant::now()) {
+                            let opts = DialOpts::peer_id(peer)
+                                .addresses(vec![link::destination(n)])
+                                .allocate_new_port()
+                                .build();
+                            if let Err(e) = swarm.dial(opts) { println!("dial failed {e}"); }
+                        }
+                    }
+                }
                 if let Some(n) = seed {
                     if !ports.values().any(|p| *p == n)
                         && swarm.connected_peers().count() < PEERS
@@ -189,6 +247,8 @@ async fn main() -> Result<(), String> {
                 }
             }
             event = swarm.select_next_some() => match event {
+                SwarmEvent::ListenerError { error, .. } => return Err(debug(error)),
+                SwarmEvent::ListenerClosed { .. } => return Err("listener closed".into()),
                 SwarmEvent::NewListenAddr { address, .. } => println!("ready {address} peer={}", swarm.local_peer_id()),
                 SwarmEvent::IncomingConnectionError {
                     error: libp2p::swarm::ListenError::Denied { cause }, ..

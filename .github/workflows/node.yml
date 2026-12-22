@@ -39,3 +39,9 @@ jobs:
       - name: Three local peers, discovery, transfer, restart and convergence
         timeout-minutes: 5
         run: python cluster.py
+      - name: Paired Devnet on two isolated IPv4 hosts
+        if: runner.os == 'Linux'
+        timeout-minutes: 4
+        run: |
+          docker pull ubuntu:24.04
+          python cluster.py --lan

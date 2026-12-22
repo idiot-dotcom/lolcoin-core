@@ -2,7 +2,7 @@
 //! Обе базы локальные. Совместный откат обеих копий здесь не обнаруживается.
 
 use super::{tip, write, Chain, Checkpoint, Error, Options, Path, Store, WriteBatch, DB};
-use super::{WriteTimes, TRACKED};
+use super::{Origin, WriteTimes, TRACKED};
 
 const RECORD: &[u8] = b"lolcoin/devnet-v2-draft1/checkpoint-1";
 
@@ -89,18 +89,26 @@ fn load(db: &DB) -> Result<(Checkpoint, Intent), Error> {
 impl JournaledStore {
     /// Create two fresh sibling databases. Never bootstrap from an existing tip.
     pub fn create(root: &Path) -> Result<Self, Error> {
+        Self::create_for(root, Origin::Lab)
+    }
+
+    pub fn create_for(root: &Path, origin: Origin) -> Result<Self, Error> {
         std::fs::create_dir(root).map_err(Error::Directory)?;
         let mut options = Options::default();
         options.create_if_missing(true);
         options.set_error_if_exists(true);
         let journal = DB::open(&options, root.join("journal"))?;
-        let store = Store::initialize(&root.join("db"), TRACKED)?;
+        let store = Store::initialize(&root.join("db"), TRACKED, origin)?;
         save(&journal, store.chain().checkpoint(), None)?;
         Ok(Self { store, journal })
     }
 
     /// Never retry a block here. A reported sync failure can still leave it on disk.
     pub fn open(root: &Path, now: u64) -> Result<(Self, Recovery), Error> {
+        Self::open_for(root, now, Origin::Lab)
+    }
+
+    pub fn open_for(root: &Path, now: u64, origin: Origin) -> Result<(Self, Recovery), Error> {
         let options = Options::default();
         let journal = DB::open(&options, root.join("journal"))?;
         let (before, pending) = load(&journal)?;
@@ -118,7 +126,7 @@ impl JournaledStore {
                 }
             }
         };
-        let store = Store::verify(db, expected, now, TRACKED)?;
+        let store = Store::verify(db, expected, now, TRACKED, origin)?;
         let appended = matches!(pending, Intent::Append(_)) && outcome == Recovery::Applied;
         if appended && store.chain().tip().previous_hash != before.tip {
             return Err(Error::Inconsistent);

@@ -6,6 +6,8 @@ publish = false
 license = "MIT"
 
 [dependencies]
+lolcoin-address = { path = "../wallet" }
+zeroize = "1"
 lolcoin-storage = { path = "../storage" }
 libp2p = { version = "=0.57.1", default-features = false, features = ["tokio", "tcp", "noise", "yamux", "request-response", "cbor", "ed25519", "macros"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "io-util", "io-std", "signal", "sync"] }

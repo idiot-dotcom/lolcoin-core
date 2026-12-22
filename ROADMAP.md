@@ -7,8 +7,8 @@
 - [x] Цепочка заголовков Devnet, SHA-256 PoW, ASERT, MTP / Devnet header chain and validation
 - [x] В ветке PR #37 подключены шестнадцать fuzz-целей и аудит двух Cargo.lock / Sixteen fuzz targets and two lockfile audits in PR #37
 - [x] В PR #11 проверяются подписи Ed25519, комиссии и откат пакета UTXO / Isolated signature, fee and batch rollback checks in PR #11
-- [ ] [TASK-001](https://github.com/idiot-dotcom/lolcoin-core/issues/17) — согласовать подписи / review signing rules
-- [ ] [TASK-002](https://github.com/idiot-dotcom/lolcoin-core/issues/20) — согласовать формат, txid, Merkle, Genesis и выпуск / approve encoding, txid, Merkle, genesis and issuance
+- [x] [TASK-001](https://github.com/idiot-dotcom/lolcoin-core/issues/17) — принято для закрытой Devnet v2 / Approved for closed v2
+- [x] [TASK-002](https://github.com/idiot-dotcom/lolcoin-core/issues/20) — принято для закрытой Devnet v2 / Approved for closed v2
 - [x] Прототип проверки тела блока, декодер и Merkle / Block body checks, decoder and Merkle prototype
 - [x] Локальная Devnet v1 без премайна, корень в заголовке / Local Devnet v1 with empty genesis and committed transactions
 - [x] В PR #11 добавлены проверки эмиссии, комиссий и блока предельного размера / Issuance, fees and full block tests in PR #11
@@ -35,16 +35,20 @@
 - [x] [Фаззинг повторной проверки](fuzz/fuzz_targets/replay_v2.rs) и проверка обрыва файла после остановки процесса / Replay fuzzing and interrupted file fixture
 - [x] [#36 — сравнение веток](docs/BRANCH_WORK.md) и эксперимент смены ветки в RocksDB / Local branch switch experiment in RocksDB, no activation
 - [x] [RocksDB #32](storage/README.md) — атомарная запись, восстановление после сбоя и проверка на диске / Atomic persistence, crash recovery and disk tests
-- [ ] [Полные блоки v2](docs/WIRE_V2.md) — проверка прототипа и согласование активации / Test isolated full blocks and review activation (#25)
-- [ ] Согласовать активацию и подключение к Chain / Review activation and integrate with Chain
+- [x] [Полные блоки v2](docs/WIRE_V2.md) — закрытая Devnet / Closed Devnet (#25)
+- [x] Подключить закрытую Devnet к Chain / Closed Devnet chain integration
 - [x] [Локальный узел и CLI](storage/LAB.md) — RocksDB, тестовые переводы и импорт истории / Local node, demo payments and bounded history import
 - [x] [libp2p на одном компьютере](node/README.md) — обнаружение, обмен блоками и переводами, три процесса / Discovery, block and transfer exchange, three peers
 - [x] [Локальная синхронизация диапазонами](node/README.md) и проверка расходящихся веток / Local range sync and partition recovery
 - [x] Лимиты соединений, запросов и сообщений в локальной сети, изоляция разных запусков / Local connection, request and message limits and lab isolation
 - [x] [Явный допуск по PeerId](node/README.md), отзыв и повторное подключение / Local opt-in pairing, revocation and identity replacement
 - [ ] Защита внешней сети и продолжение глубоких веток / Public network safeguards and deep fork handling
-- [ ] Отдельный Genesis v2, домен подписи и испытание на нескольких компьютерах / Independent v2 genesis, signing domain and multi-host trials
-- [ ] Адреса Bech32m, HD-кошелёк и резервные копии / Addresses, HD wallet and backup
+- [x] [Закрытая Devnet v2](docs/CLOSED_V2.md) — отдельный Genesis, ID сети, база и домен подписи / Isolated genesis, storage and signing domain
+- [x] Постоянный PeerId, адресная книга и переподключение на localhost / Persistent identity, peer book and loopback redial
+- [x] Явный IPv4-адрес в частной сети / Opt-in private IPv4 listener and pinned dials
+- [ ] Испытания на нескольких компьютерах / Multi-host trials
+- [x] [Bech32m loldev](wallet/README.md) и адрес награды / Single-key payout address
+- [ ] HD-кошелёк и резервные копии / HD wallet and backup
 - [ ] Интеграция, регрессия и ретест открытых дефектов / Integration, regression and defect retests
 
 [src/policy.rs](src/policy.rs) принимает ровно M подписей по возрастающим индексам из N отсортированных уникальных ключей. Высота и MTP предыдущей цепочки проверяются включительно, зрелость награды дополнительно. Это эксперимент. Контекст можно получить из Chain и Mempool для следующего блока. Формат v1 не изменён.

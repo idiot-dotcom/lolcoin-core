@@ -814,8 +814,8 @@ fn foreign_signature_is_rejected_without_reserving_the_local_input() {
     let before = inventory(&chain);
     let tip = chain.tip().clone();
     let view = chain.snapshot();
-    let mut other = view.network;
-    other[0] ^= 1;
+    let other = lolcoin_core::devnet::v2::NETWORK_ID;
+    assert_ne!(other, view.network);
 
     // Keep the outpoint and the amounts identical to isolate the signing domain.
     let amounts = [BLOCK_SUBSIDY - 7];

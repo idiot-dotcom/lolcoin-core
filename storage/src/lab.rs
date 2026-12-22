@@ -3,8 +3,12 @@ mod demo;
 
 use crate::{Error, JournaledStore};
 use lolcoin_core::devnet::v2::branches::simulation::Outcome;
+use lolcoin_core::devnet::v2::Origin;
 use lolcoin_core::mempool::v2::Mempool;
+use lolcoin_core::policy::{Locks, Policy};
+use lolcoin_core::policy_codec::Condition;
 use lolcoin_core::wire::{BLOCK_LIMIT, HEADER_SIZE};
+use lolcoin_core::wire_v2::Output;
 use lolcoin_core::BLOCK_SUBSIDY;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -20,6 +24,7 @@ pub struct Node {
     pub store: JournaledStore,
     pub start: u64,
     pub port: u16,
+    payout: Option<Output>,
     pub pending: Vec<Vec<u8>>,
 }
 
@@ -62,18 +67,22 @@ fn debug(e: impl std::fmt::Debug) -> String {
     format!("{e:?}")
 }
 
-fn open(path: &Path, start: u64) -> Result<JournaledStore, String> {
-    let marker = path.join("lab-start");
+fn open(path: &Path, start: u64, origin: Origin) -> Result<JournaledStore, String> {
+    let marker = path.join(match origin {
+        Origin::Lab => "lab-start",
+        Origin::Closed => "closed-v2-start",
+    });
     if path.try_exists().map_err(debug)? {
         let saved = std::fs::read(marker).map_err(debug)?;
         if saved != start.to_be_bytes() {
             return Err("different lab start".into());
         }
-        let (store, recovery) = JournaledStore::open(path, clock(start)).map_err(debug)?;
+        let (store, recovery) =
+            JournaledStore::open_for(path, clock(start), origin).map_err(debug)?;
         println!("recovery={recovery:?}");
         Ok(store)
     } else {
-        let store = JournaledStore::create(path).map_err(debug)?;
+        let store = JournaledStore::create_for(path, origin).map_err(debug)?;
         std::fs::write(marker, start.to_be_bytes()).map_err(debug)?;
         Ok(store)
     }
@@ -81,14 +90,42 @@ fn open(path: &Path, start: u64) -> Result<JournaledStore, String> {
 
 impl Node {
     pub fn launch(path: &Path, port: u16, start: u64) -> Result<Self, String> {
+        Self::start(path, port, start, None)
+    }
+
+    pub fn closed(path: &Path, port: u16, start: u64, key: [u8; 32]) -> Result<Self, String> {
+        let condition = Condition::new(&Policy {
+            keys: &[key],
+            threshold: 1,
+            locks: Locks::default(),
+        })
+        .map_err(debug)?;
+        Self::start(path, port, start, Some(condition))
+    }
+
+    fn start(
+        path: &Path,
+        port: u16,
+        start: u64,
+        payout: Option<Condition>,
+    ) -> Result<Self, String> {
         if start == 0 || start > clock(0) {
             return Err("invalid lab start".into());
         }
-        let store = open(path, start)?;
+        let origin = if payout.is_some() {
+            Origin::Closed
+        } else {
+            Origin::Lab
+        };
+        let store = open(path, start, origin)?;
         Ok(Self {
             store,
             start,
             port,
+            payout: payout.map(|condition| Output {
+                amount: BLOCK_SUBSIDY,
+                condition,
+            }),
             pending: Vec::new(),
         })
     }
@@ -189,19 +226,29 @@ impl Node {
     pub fn mine(&mut self) -> Result<(), Error> {
         let chain = self.store.chain();
         let time = chain.tip().timestamp.saturating_add(60);
-        let reward = demo::output(self.port, BLOCK_SUBSIDY);
+        let demo_reward;
+        let reward = match &self.payout {
+            Some(output) => output,
+            None => {
+                demo_reward = demo::output(self.port, BLOCK_SUBSIDY);
+                &demo_reward
+            }
+        };
         let mut pool = Mempool::new(chain.snapshot(), POOL);
         for tx in &self.pending {
             let _ = pool.admit(tx);
         }
         let batch = pool.select(POOL);
-        let block = chain.mine_candidate(time, &reward, &batch, 100_000)?;
+        let block = chain.mine_candidate(time, reward, &batch, 100_000)?;
         self.store.append_at(&block, clock(self.start))?;
         self.pending.clear();
         Ok(())
     }
 
     pub fn pay(&mut self, recipient: u16) -> Result<(), String> {
+        if self.payout.is_some() {
+            return Err("demo payments disabled on closed devnet".into());
+        }
         let view = self.store.chain().snapshot();
         let tx = demo::payment(view, self.port, recipient)?;
         let mut pool = Mempool::new(self.store.chain().snapshot(), POOL);

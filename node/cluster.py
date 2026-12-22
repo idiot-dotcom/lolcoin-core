@@ -11,22 +11,39 @@ import time
 exe = pathlib.Path("target/debug/lolcoin-node" + (".exe" if sys.platform == "win32" else "")).resolve()
 start = str(int(time.time()) - 9000)
 live = []
+# Public test vector only. Never use as an operator payout address.
+address = "loldev16adfsqvzky9t042tlmfujeq88g8wzuhnm2nzxfd0qgdx3ac82ydq2mkmrr"
+genesis = "00bae9d78a77708065ab8901a948f05b7b88f9e523029918930f9fc41893c27a"
 isolated = threading.Event()
 
 
 class Peer:
-    def __init__(self, port, seed=None, epoch=start):
+    def __init__(self, port, seed=None, epoch=start, lan=None):
         self.port = port
         self.ranges = []
         args = [exe, "--local-demo", str(port), str(port), epoch]
-        if seed is not None:
+        if seed == "--closed":
+            args[1] = "--devnet-v2"
+            args.append(address)
+        elif seed is not None:
             args.append(str(seed))
+        if lan is not None:
+            ip, network = lan
+            args = ["docker", "run", "--rm", "-i", "--network", network, "--ip", ip,
+                    "--name", f"{network}-{port}", "--cap-drop=ALL", "--user", "1000:1000",
+                    "--security-opt=no-new-privileges", "--read-only", "--tmpfs", "/tmp:mode=1777",
+                    "--mount", f"type=bind,src={exe},dst=/node,readonly",
+                    "ubuntu:24.04", "/node", "--devnet-v2", "/tmp/chain", str(port),
+                    epoch, address, "--lan", ip]
         self.proc = subprocess.Popen(args, cwd=root, text=True, stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         live.append(self)
         self.lines = queue.Queue()
         threading.Thread(target=self.read, daemon=True).start()
-        self.peer_id = self.expect("ready ").split("peer=")[1]
+        ready = self.expect("ready ")
+        if lan is not None:
+            assert f"/ip4/{ip}/tcp/{port} " in ready, ready
+        self.peer_id = ready.split("peer=")[1]
 
     def read(self):
         for line in self.proc.stdout:
@@ -74,8 +91,37 @@ class Peer:
         live.remove(self)
 
 
+def isolated_lan():
+    network = "lolcoin-closed-ci"
+    ips = ("10.77.31.2", "10.77.31.3")
+    subprocess.run(["docker", "network", "create", "--internal",
+                    "--subnet=10.77.31.0/24", network], check=True)
+    try:
+        first = Peer(39022, lan=(ips[0], network))
+        second = Peer(39023, lan=(ips[1], network))
+        tip = first.command("mine 3")["tip"]
+        for here, there, ip in ((first, second, ips[1]), (second, first, ips[0])):
+            here.command(f"trust {there.peer_id}")
+            here.command(f"remember {ip}:{there.port} {there.peer_id}")
+        second.wait(height=3, tip=tip, utxos=3, peers=1)
+        second.command(f"revoke {first.peer_id}")
+        first.wait(peers=0)
+        second.wait(peers=0)
+        second.stop()
+        first.stop()
+        print("PASS isolated private IPv4 peers, closed v2 mining, sync and revocation")
+    finally:
+        for port in (39022, 39023):
+            subprocess.run(["docker", "rm", "-f", f"{network}-{port}"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(["docker", "network", "rm", network], check=True)
+
+
 with tempfile.TemporaryDirectory() as root:
     try:
+        if sys.argv[1:] == ["--lan"]:
+            isolated_lan()
+            sys.exit(0)
         a = Peer(39000)
         initial = a.command("mine 100")
         assert initial["height"] == "100"
@@ -160,6 +206,63 @@ with tempfile.TemporaryDirectory() as root:
         x.command(f"connect {y.port} {y.peer_id}")
         y.wait(height=3, tip=newer, peers=1)
         print("PASS paired sync, revocation, changed identity refused and re-paired")
+        x.stop()
+        y.stop()
+
+        # A saved pin survives both restarts. No CLI dial or discovery.
+        left = Peer(39020, "--closed")
+        right = Peer(39021, "--closed")
+        left.wait(height=0, tip=genesis, utxos=0)
+        ids = left.peer_id, right.peer_id
+        for here, there in ((left, right), (right, left)):
+            here.command(f"trust {there.peer_id}")
+            here.command(f"remember {there.port} {there.peer_id}")
+        left.wait(peers=1)
+        right.stop()
+        left.wait(peers=0)
+        last = left.command("mine 2")["tip"]
+        left.stop()
+        left = Peer(39020, "--closed")
+        right = Peer(39021, "--closed")
+        assert (left.peer_id, right.peer_id) == ids
+        right.wait(height=2, tip=last, peers=1)
+        left.command(f"revoke {right.peer_id}")
+        right.wait(peers=0)
+        left.stop()
+        right.stop()
+        left = Peer(39020, "--closed")
+        right = Peer(39021, "--closed")
+        left.expect("inbound-denied ")
+        left.wait(peers=0)
+        right.stop()
+        left.stop()
+
+        for args in (["--local-demo", "39020", "39020", start],
+                     ["--devnet-v2", "39000", "39000", start, address]):
+            result = subprocess.run([exe, *args], cwd=root, capture_output=True,
+                                    text=True, timeout=15)
+            assert result.returncode != 0 and "ready " not in result.stdout
+        # A copied start marker must not bypass the journal's network check.
+        lab = pathlib.Path(root, "39000")
+        (lab / "closed-v2-start").write_bytes((lab / "lab-start").read_bytes())
+        result = subprocess.run([exe, "--devnet-v2", "39000", "39000", start, address],
+                                cwd=root, capture_output=True, text=True, timeout=15)
+        assert result.returncode != 0 and "Inconsistent" in result.stderr, result
+        original = Peer(39000)
+        original.wait(height=138, tip=winner["tip"])
+        original.stop()
+        print("PASS isolated genesis, database markers and cross-network journal refusal")
+
+        # Never silently generate a new key for an incomplete profile.
+        key = pathlib.Path(root, "39020", "local-transport", "identity.pb")
+        if sys.platform != "win32":
+            assert key.stat().st_mode & 0o077 == 0
+        key.write_bytes(b"invalid")
+        result = subprocess.run([exe, "--devnet-v2", "39020", "39020", start, address],
+                                cwd=root, capture_output=True, text=True, timeout=15)
+        assert result.returncode != 0 and "invalid transport key" in result.stderr
+        assert key.read_bytes() == b"invalid"
+        print("PASS persistent identities, pinned redial, durable revocation, corrupt key refusal")
     finally:
         for n in live.copy():
             if n.proc.poll() is None:

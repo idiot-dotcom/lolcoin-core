@@ -1,5 +1,7 @@
 # LOLCOIN · Три локальных узла / Three local peers
 
+## Лаборатория по умолчанию / Default lab
+
 Только изолированные испытания на одном компьютере. Ключи участников публичны, они зависят от номера порта. Не используйте реальные средства, секреты или важные базы. В прототипе общий Genesis с v1. Это не активация сетевой Devnet. Транспортные PeerId создаются заново при старте.
 
 Из каталога node с Rust 1.100.1, LLVM, libclang, C++ и Python 3 выполните
@@ -60,3 +62,30 @@ The transport admits eight connections, at most six inbound and one per PeerId. 
 Use --paired instead of a seed port to start with an empty allowlist. Compare the PeerIds from both ready lines through a trusted channel. Enter trust OTHER_ID on each side, then connect OTHER_PORT OTHER_ID on one side. A dial pins the expected PeerId and uses a fresh outgoing TCP port. Revoke with revoke OTHER_ID. Both the allowlist and the transport identity are ephemeral. Discovery and automatic dials are disabled in paired mode. Payment keys remain public.
 
 Build and run cluster.py as above. For manual testing, use the same numeric start (Unix time minus 9000 seconds) in three shells and the commands above. Mine 100 blocks on the first node, wait for matching status, then pay 39002. Mine one block on the second after it shows pending=1. Check all three tips and quit.
+
+## Закрытая Devnet v2 / Closed Devnet v2
+
+Сборка из node. Запускайте каждый процесс со своим новым закрытым каталогом, портом 39000–39031 и адресом [loldev](../wallet/README.md) под вашим контролем. Укажите одинаковое время запуска в Unix-секундах. По умолчанию используется 127.0.0.1.
+
+```text
+lolcoin-node --devnet-v2 DIR PORT START_UNIX LOLDEV_ADDRESS
+```
+
+Сверьте PeerId отдельно. На каждой стороне выполните `trust ID`, затем `remember PORT ID` с портом и идентификатором второго узла. Проверьте `known` и `status`. После соединения выполните `mine 2` на одной стороне и сравните вершины. `revoke ID` удаляет постоянное разрешение и отключает соседа. Одиночный trust действует до остановки процесса. Команда pay по номеру порта отключена.
+
+Режим `--local-demo DIR PORT START_UNIX --profile` добавляет такую же адресную книгу старой лаборатории. Режим --paired остаётся временным. Файл local-transport/identity.pb содержит незашифрованный закрытый ключ транспорта. Ограничьте доступ к каталогу текущим пользователем до запуска, особенно на Windows, где наследуются ACL. Не публикуйте каталог, не храните в синхронизируемой папке. При повреждении профиля остановите узел и восстановите собственную проверенную копию. После ошибки записи проверьте peers и peers.new до перезапуска.
+
+Use fresh private directories, the same start time and your own payout address. Verify PeerIds independently, then trust and remember each other. Only remembered peers survive restart and are retried. Revoke removes the pin. Protect the unencrypted transport key with owner-only directory permissions, including inherited Windows ACLs. Remote listening requires --lan. No port payments or wallet key management in closed mode.
+
+## Частная сеть / Private LAN
+
+Только для изолированного стенда. Пример для двух компьютеров в одном частном сегменте /24. До запуска ограничьте входящие TCP-соединения адресом второго компьютера в локальном межсетевом экране. Не включайте проброс портов. Адреса замените на свои, START на одно и то же число Unix-секунд, PAYOUT_A и PAYOUT_B на свои адреса loldev. Для каждого узла нужен отдельный порт из диапазона 39000–39031.
+
+```text
+lolcoin-node --devnet-v2 data-a 39022 START PAYOUT_A --lan 192.168.10.11
+lolcoin-node --devnet-v2 data-b 39023 START PAYOUT_B --lan 192.168.10.12
+```
+
+На первом узле после сверки идентификаторов выполните `trust ID_B` и `remember 192.168.10.12:39023 ID_B`. На втором выполните `trust ID_A` и `remember 192.168.10.11:39022 ID_A`. Проверьте `peers=1`, затем `mine 3` и совпадение tip в `status`. Для однократной попытки используйте `connect IP:PORT ID`. Для смены режима сначала отзовите сохранённые разрешения через revoke. Запуск с несовместимой адресной книгой прерывается.
+
+Use separate private directories and distinct ports on two machines in an isolated private /24. Restrict inbound TCP to the other machine at the firewall. The /24 rule applies to operator-supplied dial targets. Incoming connections require a trusted PeerId. No DNS, wildcard bind, automatic discovery or port forwarding. Compare the tip after mining. The CI LAN test uses an internal Docker network and separate network namespaces on a single runner.

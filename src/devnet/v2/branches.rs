@@ -29,8 +29,12 @@ fn block_work(target: [u8; 32]) -> BigUint {
 
 impl Branch {
     pub fn new() -> Result<Self, Error> {
+        Self::start(super::Origin::Lab)
+    }
+
+    pub fn start(origin: super::Origin) -> Result<Self, Error> {
         Ok(Self {
-            chain: Chain::new()?,
+            chain: Chain::start(origin)?,
             work: BigUint::default(),
         })
     }
@@ -58,15 +62,19 @@ impl Branch {
     pub fn compare(&self, other: &Self) -> Comparison {
         let left = &self.chain.history;
         let right = &other.chain.history;
-        // Both constructors replay from the same fixed experimental genesis.
-        // Scan the common prefix explicitly, without trusting an external height.
-        let common_height = left
-            .headers
-            .iter()
-            .zip(&right.headers)
-            .skip(1)
-            .take_while(|(a, b)| a == b)
-            .count() as u64;
+        // A matching validated header commits to its ancestors. Only compare
+        // branches of the same network, never a peer's claimed fork height.
+        assert_eq!(left.network_id(), right.network_id());
+        let mut common_height = 0;
+        let mut upper = left.height().min(right.height());
+        while common_height < upper {
+            let mid = common_height + (upper - common_height).div_ceil(2);
+            if left.headers[mid as usize] == right.headers[mid as usize] {
+                common_height = mid;
+            } else {
+                upper = mid - 1;
+            }
+        }
         Comparison {
             common_height,
             left_blocks: left.height() - common_height,
