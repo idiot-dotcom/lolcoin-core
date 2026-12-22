@@ -33,10 +33,30 @@ python cluster.py
 
 За скользящую секунду узел обрабатывает до четырёх запросов от одного соседа и до 24 суммарно. При превышении лимита он возвращает пустой ответ до чтения истории. Смена PeerId не обнуляет общий счётчик. Если время старта или идентификатор сети не совпадают, при получении запроса узел разрывает соединение. Эти ограничения не меняют правила проверки блоков.
 
+## Явный допуск соседей
+
+В двух терминалах с одинаковым $start запустите по одному процессу. Используйте отдельные каталоги и свободные порты.
+
+```powershell
+.\target\debug\lolcoin-node.exe --local-demo left 39010 $start --paired
+.\target\debug\lolcoin-node.exe --local-demo right 39011 $start --paired
+```
+
+В строке `ready` каждого процесса найдите значение `peer=`. Сверьте идентификаторы непосредственно в терминалах. В командах замените LEFT_ID и RIGHT_ID на эти значения.
+
+1. Слева выполните `trust RIGHT_ID`, справа — `trust LEFT_ID`.
+2. Справа выполните `connect 39010 LEFT_ID`. На обеих сторонах проверьте `status`. После подключения ожидается `peers=1`.
+3. Слева выполните `mine 2` и дождитесь одинаковых вершин. Затем `revoke RIGHT_ID` слева разорвёт связь.
+4. После перезапуска сравните новые PeerId, удалите устаревшие разрешения у работающего соседа и повторите допуск.
+
+В этом режиме нет автоматического подключения и пересылки списка портов. Разрешения хранятся только в памяти. Один и тот же каталог или порт не сохраняет транспортную идентичность. Ключи подписания тестовых переводов по-прежнему публичны. Команда trust относится к транспорту и не подтверждает право тратить монеты.
+
 ## Scope
 
 Local trusted processes only. No real funds. Each participant's signing key is public. TCP on 127.0.0.1, ports 39000–39031, Noise, Yamux and CBOR request/response. A seed introduces other local ports. A fresh transport identity is generated per process. The polling interval is 800 ms. The draft1/2 protocol uses block locators and pages of at most 32 blocks or 1,000,004 framed bytes, plus pending transfers. Ordinary extensions commit by page. Competing branches are staged until the advertised tip. Disconnects, timeouts and local head changes invalidate partial downloads. No peer-supplied work is trusted. The lab replays blocks and compares cumulative work locally. Same start and network ID are required. At most 4096 blocks and 4 MB per staged fork from the matched anchor. Local replay still scales with history. The volatile pool holds 256 KB. No persistent side branches, independent v2 genesis, LAN deployment or public network protection.
 
 The transport admits eight connections, at most six inbound and one per PeerId. Pending outgoing and incoming limits are four each. Retry delay is four seconds per port. Discovered pairs dial from the higher port to the lower one. The seed can be in either direction. CBOR read limits are 16 KiB per request and 1,300,000 bytes per response. A rolling one-second window permits four requests per peer and 24 overall before history lookup. Disconnects leave the global window intact. Mismatched lab requests disconnect the peer. These are local resource limits, not consensus rules.
+
+Use --paired instead of a seed port to start with an empty allowlist. Compare the PeerIds from both ready lines through a trusted channel. Enter trust OTHER_ID on each side, then connect OTHER_PORT OTHER_ID on one side. A dial pins the expected PeerId and uses a fresh outgoing TCP port. Revoke with revoke OTHER_ID. Both the allowlist and the transport identity are ephemeral. Discovery and automatic dials are disabled in paired mode. Payment keys remain public.
 
 Build and run cluster.py as above. For manual testing, use the same numeric start (Unix time minus 9000 seconds) in three shells and the commands above. Mine 100 blocks on the first node, wait for matching status, then pay 39002. Mine one block on the second after it shows pending=1. Check all three tips and quit.

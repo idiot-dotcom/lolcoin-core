@@ -26,7 +26,7 @@ class Peer:
         live.append(self)
         self.lines = queue.Queue()
         threading.Thread(target=self.read, daemon=True).start()
-        self.expect("ready ")
+        self.peer_id = self.expect("ready ").split("peer=")[1]
 
     def read(self):
         for line in self.proc.stdout:
@@ -130,6 +130,36 @@ with tempfile.TemporaryDirectory() as root:
         b = Peer(39001)
         b.wait(height=138, tip=winner["tip"], peers=0)
         print("PASS multi-page fork, atomic publication and durable restart")
+        a.stop()
+        b.stop()
+
+        # Paired mode starts empty and never discovers a third party.
+        x = Peer(39010, "--paired")
+        y = Peer(39011, "--paired")
+        tip = x.command("mine 2")["tip"]
+        x.command(f"trust {y.peer_id}")
+        y.command(f"trust {x.peer_id}")
+        y.command(f"connect {x.port} {x.peer_id}")
+        y.wait(height=2, tip=tip, peers=1)
+        y.command(f"revoke {x.peer_id}")
+        x.wait(peers=0)
+        y.wait(peers=0)
+        old = y.peer_id
+        y.stop()
+        newer = x.command("mine 1")["tip"]
+
+        # Same directory and port, new Noise identity. X still trusts only old.
+        y = Peer(39011, "--paired")
+        assert y.peer_id != old
+        y.command(f"trust {x.peer_id}")
+        y.command(f"connect {x.port} {x.peer_id}")
+        x.expect("inbound-denied ")
+        y.wait(height=2, tip=tip, peers=0)
+        x.command(f"revoke {old}")
+        x.command(f"trust {y.peer_id}")
+        x.command(f"connect {y.port} {y.peer_id}")
+        y.wait(height=3, tip=newer, peers=1)
+        print("PASS paired sync, revocation, changed identity refused and re-paired")
     finally:
         for n in live.copy():
             if n.proc.poll() is None:
