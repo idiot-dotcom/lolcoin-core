@@ -33,6 +33,15 @@ jobs:
           if (!(Test-Path (Join-Path $llvm 'libclang.dll'))) { throw 'Missing libclang' }
           "LIBCLANG_PATH=$llvm" | Out-File -FilePath $env:GITHUB_ENV -Append
       - run: cargo +1.100.1 fmt --all -- --check
+      - name: Verify locked dependencies and show required changes on failure
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          if ! cargo +1.100.1 metadata --locked --format-version 1 > /dev/null; then
+            cargo +1.100.1 metadata --format-version 1 > /dev/null
+            git diff -- Cargo.lock
+            exit 1
+          fi
       - run: cargo +1.100.1 clippy --locked --all-targets -- -D warnings
       - run: cargo +1.100.1 test --locked --all-targets
       - run: cargo +1.100.1 build --locked
