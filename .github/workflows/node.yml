@@ -36,8 +36,8 @@ jobs:
       - run: cargo +1.100.1 clippy --locked --all-targets -- -D warnings
       - run: cargo +1.100.1 test --locked --all-targets
       - run: cargo +1.100.1 build --locked
-      - name: Three local peers, discovery, transfer, restart and convergence
-        timeout-minutes: 5
+      - name: Peers, wallet recovery, signed payments and convergence
+        timeout-minutes: 9
         run: python cluster.py
       - name: Paired Devnet on two isolated IPv4 hosts
         if: runner.os == 'Linux'

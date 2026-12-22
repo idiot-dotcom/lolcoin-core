@@ -2,6 +2,7 @@
 import pathlib
 import queue
 import re
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -18,13 +19,15 @@ isolated = threading.Event()
 
 
 class Peer:
-    def __init__(self, port, seed=None, epoch=start, lan=None):
+    def __init__(self, port, seed=None, epoch=start, lan=None, payout=address, wallet=None):
         self.port = port
         self.ranges = []
         args = [exe, "--local-demo", str(port), str(port), epoch]
         if seed == "--closed":
             args[1] = "--devnet-v2"
-            args.append(address)
+            args.append(payout)
+            if wallet:
+                args = [exe, "--password-stdin", *args[1:], "--wallet", wallet, "0"]
         elif seed is not None:
             args.append(str(seed))
         if lan is not None:
@@ -38,6 +41,8 @@ class Peer:
         self.proc = subprocess.Popen(args, cwd=root, text=True, stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         live.append(self)
+        if wallet:
+            print(password, file=self.proc.stdin, flush=True)
         self.lines = queue.Queue()
         threading.Thread(target=self.read, daemon=True).start()
         ready = self.expect("ready ")
@@ -75,6 +80,17 @@ class Peer:
             print(self.port, cmd, fields)
         return fields
 
+    def wallet(self, cmd, prefix):
+        print(cmd, file=self.proc.stdin, flush=True)
+        line = self.expect(prefix)
+        self.expect("status ")
+        return line
+
+    def balance(self, available, immature, reserved=0, pending=0):
+        actual = self.wallet("balance", "balance ")
+        assert actual == (f"balance available={available} immature={immature} "
+                          f"reserved={reserved} pending={pending} unit=atoms"), actual
+
     def wait(self, **expected):
         deadline = time.monotonic() + 50
         while time.monotonic() < deadline:
@@ -89,6 +105,72 @@ class Peer:
         print("quit", file=self.proc.stdin, flush=True)
         assert self.proc.wait(timeout=15) == 0
         live.remove(self)
+
+
+password = secrets.token_hex(24)
+
+
+def vault(cmd, *args, fail=False, pwd=password):
+    lines = (pwd + "\n") * (2 if cmd == "create" else 1)
+    result = subprocess.run([exe, "--password-stdin", "--wallet-" + cmd, *args],
+                            cwd=root, input=lines, capture_output=True, text=True, timeout=60)
+    assert pwd not in result.stdout + result.stderr
+    if fail:
+        assert result.returncode != 0 and "address " not in result.stdout
+        return None
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith("address loldev1")
+    return result.stdout.strip().split()[1]
+
+
+def payments():
+    sender = vault("create", "live.vault")
+    recipient = vault("address", "live.vault", "1")
+    assert recipient != sender
+    assert vault("backup", "live.vault", "copy.vault") == sender
+    vault("restore", "copy.vault", "lost.vault", pwd=password + "x", fail=True)
+    assert not pathlib.Path(root, "lost.vault").exists()
+    assert vault("restore", "copy.vault", "restored.vault") == sender
+    assert vault("address", "restored.vault", "1") == recipient
+    broken = pathlib.Path(root, "copy.vault")
+    data = bytearray(broken.read_bytes())
+    data[-1] ^= 1
+    broken.write_bytes(data)
+    vault("address", "copy.vault", "0", fail=True)
+    print("PASS encrypted backup, restore, wrong password, authenticated corruption")
+
+    a = Peer(39024, "--closed", payout=sender, wallet="restored.vault")
+    b = Peer(39025, "--closed", payout=recipient)
+    coin = 5_000_000_000
+    a.command("mine 99")
+    a.balance(0, 99 * coin)
+    send = f"send {recipient} 100000000 1000"
+    a.wallet(send, "wallet-error insufficient")
+    a.command("mine 1")
+    a.balance(coin, 99 * coin)
+    for here, there in ((a, b), (b, a)):
+        here.command(f"trust {there.peer_id}")
+        here.command(f"remember {there.port} {there.peer_id}")
+    b.wait(height=100, peers=1)
+    submitted = a.wallet(send, "submitted ")
+    assert re.fullmatch(r"submitted [0-9a-f]{64}", submitted)
+    a.balance(0, 99 * coin, coin, coin - 100001000)
+    a.wallet(send, "wallet-error insufficient")
+    b.wait(pending=1)
+    b.balance(0, 0, pending=100000000)
+    b.wallet(send, "wallet-error wallet locked")
+    tip = b.command("mine 1")["tip"]
+    a.wait(height=101, tip=tip, pending=0)
+    a.balance(2 * coin - 100001000, 98 * coin)
+    b.balance(100000000, coin)
+    a.wallet("lock", "wallet locked")
+    a.wallet(send, "wallet-error wallet locked")
+    a.stop()
+    b.stop()
+    b = Peer(39025, "--closed", payout=recipient)
+    b.balance(100000000, coin)
+    b.stop()
+    print("PASS maturity, payment, change, reservation, relay, confirmation and restart")
 
 
 def isolated_lan():
@@ -263,6 +345,7 @@ with tempfile.TemporaryDirectory() as root:
         assert result.returncode != 0 and "invalid transport key" in result.stderr
         assert key.read_bytes() == b"invalid"
         print("PASS persistent identities, pinned redial, durable revocation, corrupt key refusal")
+        payments()
     finally:
         for n in live.copy():
             if n.proc.poll() is None:

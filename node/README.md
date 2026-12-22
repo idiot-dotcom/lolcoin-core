@@ -89,3 +89,44 @@ lolcoin-node --devnet-v2 data-b 39023 START PAYOUT_B --lan 192.168.10.12
 На первом узле после сверки идентификаторов выполните `trust ID_B` и `remember 192.168.10.12:39023 ID_B`. На втором выполните `trust ID_A` и `remember 192.168.10.11:39022 ID_A`. Проверьте `peers=1`, затем `mine 3` и совпадение tip в `status`. Для однократной попытки используйте `connect IP:PORT ID`. Для смены режима сначала отзовите сохранённые разрешения через revoke. Запуск с несовместимой адресной книгой прерывается.
 
 Use separate private directories and distinct ports on two machines in an isolated private /24. Restrict inbound TCP to the other machine at the firewall. The /24 rule applies to operator-supplied dial targets. Incoming connections require a trusted PeerId. No DNS, wildcard bind, automatic discovery or port forwarding. Compare the tip after mining. The CI LAN test uses an internal Docker network and separate network namespaces on a single runner.
+
+## Devnet wallet
+
+Только для закрытой Devnet v2. Используйте отдельный длинный уникальный пароль и приватный каталог вне репозитория и облачной синхронизации. Не переносите ключи других сетей. Не используйте опубликованный адрес из тестов. Введите пароль в скрытом приглашении. Не передавайте его в аргументах. Нужна сборка из node.
+
+```text
+lolcoin-node --wallet-create alice.vault
+lolcoin-node --wallet-address alice.vault 1
+lolcoin-node --wallet-backup alice.vault backup.vault
+lolcoin-node --wallet-restore backup.vault restored.vault
+lolcoin-node --wallet-address restored.vault 1
+```
+
+Создание выводит адрес индекса 0. Перед майнингом проверьте восстановление в новый файл и сравните адреса для своих индексов. Храните копию отдельно, запишите использованные индексы и сохраните пароль отдельно от файла. Потеря пароля или всех копий делает средства недоступными. Копия содержит тот же зашифрованный seed. История платежей определяется активной цепочкой. Копия не включает базу, очередь и транспортную идентичность.
+
+```text
+lolcoin-node --devnet-v2 DIR PORT START ADDRESS_0 --wallet alice.vault 0
+balance
+balance ADDRESS_1
+send ADDRESS_1 100000000 1000
+lock
+```
+
+Замените ADDRESS_0 и ADDRESS_1 своими адресами. В режиме --wallet указанный адрес награды обязан совпадать с ключом. Параметр --lan IP при необходимости идёт последним. Без --wallet узел наблюдает за балансом и может добывать блоки. Команда lock удаляет выбранный ключ из текущего сеанса. Для повторного доступа нужен перезапуск. Не предоставляйте другим лицам доступ к вводу работающего узла. Каждая команда send с разблокированным кошельком подписывает платёж немедленно.
+
+Суммы и комиссия задаются целыми минимальными единицами. 100000000 единиц соответствуют 1 LOL. Пример отправляет 1 LOL с комиссией 1000 единиц. Комиссия вводится вручную. Текущий майнер запрашивает только субсидию. Выборка до 256 подтверждённых доступных входов. Сдача возвращается на исходный адрес. submitted означает приём в локальную очередь. Дождитесь включения в цепочку. Неподтверждённые платежи могут исчезнуть при перезапуске или реорганизации.
+
+- available — доступно для следующего блока.
+- immature — незрелые награды.
+- reserved — полные суммы входов, занятых локальной очередью.
+- pending — ещё не потраченные неподтверждённые выходы, включая сдачу. Не прибавляйте их к зарезервированным входам при расчёте состояния после подтверждения.
+
+Учитываются только точные условия 1 из 1 без дополнительных блокировок. Адрес не отображает другие условия, даже если в них участвует тот же ключ.
+
+### Wallet format and usage
+
+Closed Devnet only. No independent security audit. LOLDEV01 stores an OS-generated 32-byte seed encrypted with XChaCha20-Poly1305. The authenticated header consists of the 8-byte version, 16-byte salt and 24-byte nonce. Argon2id v1.3 uses 64 MiB, three passes, one lane. Derivation follows [SLIP-0010](https://github.com/satoshilabs/slips/blob/master/slip-0010.md), Ed25519 path m/0'/index' with 0 ≤ index < 2^31. This is a Devnet-only path. Never reuse this seed across networks.
+
+Back up the encrypted file to a separate device, keep its password separately and verify derived addresses after restoring to a fresh path. Record used indices. Only the chosen child is kept for signing. Protect the console while unlocked. Lock or stop after use. The optional leading --password-stdin is for a trusted private pipe only, one newline-terminated password line, twice for creation. Do not use a terminal, command-line password or a logged shell pipeline. The remaining input controls the node.
+
+Amounts and fees are integer atoms. Only confirmed available outputs can fund payments. Check the active chain after submission. Pending change is separate from reserved inputs. No automatic resubmission after restart.

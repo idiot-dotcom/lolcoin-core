@@ -48,7 +48,8 @@
 - [x] Явный IPv4-адрес в частной сети / Opt-in private IPv4 listener and pinned dials
 - [ ] Испытания на нескольких компьютерах / Multi-host trials
 - [x] [Bech32m loldev](wallet/README.md) и адрес награды / Single-key payout address
-- [ ] HD-кошелёк и резервные копии / HD wallet and backup
+- [x] [Кошелёк закрытой Devnet](node/README.md#devnet-wallet) — HD Ed25519, баланс, подпись, сдача и резервная копия / Devnet HD keys, balances, signing, change and backup
+- [ ] Независимая проверка хранения секретов и отказоустойчивости / Independent wallet security and recovery review
 - [ ] Интеграция, регрессия и ретест открытых дефектов / Integration, regression and defect retests
 
 [src/policy.rs](src/policy.rs) принимает ровно M подписей по возрастающим индексам из N отсортированных уникальных ключей. Высота и MTP предыдущей цепочки проверяются включительно, зрелость награды дополнительно. Это эксперимент. Контекст можно получить из Chain и Mempool для следующего блока. Формат v1 не изменён.
