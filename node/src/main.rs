@@ -5,6 +5,7 @@ mod limits;
 mod link;
 mod profile;
 mod state;
+mod vault;
 
 use libp2p::allow_block_list::{AllowedPeers, Behaviour};
 use libp2p::futures::StreamExt;
@@ -47,15 +48,27 @@ fn debug(e: impl std::fmt::Debug) -> String {
 
 #[tokio::main]
 async fn main() -> Result<(), String> {
-    let args: Vec<_> = std::env::args().skip(1).collect();
+    let mut args: Vec<_> = std::env::args().skip(1).collect();
+    let pipe = args.first().is_some_and(|s| s == "--password-stdin");
+    if pipe {
+        args.remove(0);
+    }
+    if args.first().is_some_and(|s| s.starts_with("--wallet-")) {
+        return vault::command(&args, pipe);
+    }
     let closed = args.first().is_some_and(|s| s == "--devnet-v2");
-    if closed && !matches!(args.len(), 5 | 7) {
-        return Err("--devnet-v2 DIR PORT START_UNIX LOLDEV_ADDRESS [--lan IP]".into());
+    let spending = closed && args.get(5).is_some_and(|s| s == "--wallet");
+    let end = if spending { 8 } else { 5 };
+    if closed && args.len() != end && args.len() != end + 2 {
+        return Err("--devnet-v2 DIR PORT START ADDRESS [--wallet FILE INDEX] [--lan IP]".into());
+    }
+    if pipe && !spending {
+        return Err("password pipe requires a wallet".into());
     }
     if !closed && (!(4..=5).contains(&args.len()) || args[0] != "--local-demo") {
         return Err("--local-demo DIR PORT START_UNIX [SEED_PORT | --paired | --profile]".into());
     }
-    let link = link::Link::parse(args.get(5..).unwrap_or_default())?;
+    let link = link::Link::parse(args.get(end..).unwrap_or_default())?;
     let own = port(&args[2])?;
     let start = args[3].parse::<u64>().map_err(debug)?;
     let persistent = closed || args.get(4).is_some_and(|s| s == "--profile");
@@ -65,8 +78,16 @@ async fn main() -> Result<(), String> {
         _ => None,
     };
     let root = Path::new(&args[1]);
+    let mut signer = None;
     let mut node = if closed {
         let key = lolcoin_address::decode(&args[4])?;
+        if spending {
+            let unlocked = vault::unlock(&args[6], &args[7], pipe)?;
+            if unlocked.verifying_key().to_bytes() != key {
+                return Err("wallet address mismatch".into());
+            }
+            signer = Some(unlocked);
+        }
         Node::closed(root, own, start, key)?
     } else {
         Node::launch(root, own, start)?
@@ -137,6 +158,37 @@ async fn main() -> Result<(), String> {
                 match words.as_slice() {
                     ["quit"] => break,
                     ["status"] => {}
+                    ["lock"] if closed => {
+                        signer = None;
+                        println!("wallet locked");
+                    }
+                    ["balance"] | ["balance", _] if closed => {
+                        let address = words.get(1).copied().unwrap_or(&args[4]);
+                        let value = lolcoin_address::decode(address).map_err(String::from)
+                            .and_then(|key| node.balance(key));
+                        match value {
+                            Ok(b) => println!("balance available={} immature={} reserved={} pending={} unit=atoms",
+                                b.available, b.immature, b.reserved, b.pending),
+                            Err(e) => println!("wallet-error {e}"),
+                        }
+                    }
+                    ["send", address, amount, fee] if closed => {
+                        let result = (|| -> Result<_, String> {
+                            let key = signer.as_ref().ok_or("wallet locked")?;
+                            let to = lolcoin_address::decode(address)?;
+                            let amount = amount.parse().map_err(|_| "invalid amount in atoms")?;
+                            let fee = fee.parse().map_err(|_| "invalid fee in atoms")?;
+                            node.send(key, to, amount, fee)
+                        })();
+                        match result {
+                            Ok(id) => {
+                                print!("submitted ");
+                                for byte in id { print!("{byte:02x}"); }
+                                println!();
+                            }
+                            Err(e) => println!("wallet-error {e}"),
+                        }
+                    }
                     ["trust", id] if paired => {
                         let own_id = *swarm.local_peer_id();
                         let access = swarm.behaviour_mut().access.as_mut().expect("paired mode");
@@ -211,7 +263,7 @@ async fn main() -> Result<(), String> {
                     ["pay", to] => {
                         if let Err(e) = port(to).and_then(|p| node.pay(p)) { println!("rejected {e}"); }
                     }
-                    _ => println!("status | mine N | pay PORT | trust ID | connect PORT ID | remember PORT ID | known | revoke ID | quit"),
+                    _ => println!("status | balance [ADDRESS] | send ADDRESS ATOMS FEE | lock | mine N | pay PORT | trust ID | connect PORT ID | remember PORT ID | known | revoke ID | quit"),
                 }
                 node.status(swarm.connected_peers().count());
             }

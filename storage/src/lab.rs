@@ -1,5 +1,8 @@
 //! Opt-in local experiment only. Demo signers are public and disposable.
 mod demo;
+mod payments;
+
+pub use payments::Balance;
 
 use crate::{Error, JournaledStore};
 use lolcoin_core::devnet::v2::branches::simulation::Outcome;
