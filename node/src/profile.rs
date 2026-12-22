@@ -69,7 +69,10 @@ impl Profile {
             let pair = Keypair::generate_ed25519();
             let bytes = Zeroizing::new(pair.to_protobuf_encoding().map_err(debug)?);
             create(&key, &bytes)?;
-            create(&book, format!("{}\n", pair.public().to_peer_id()).as_bytes())?;
+            create(
+                &book,
+                format!("{}\n", pair.public().to_peer_id()).as_bytes(),
+            )?;
         }
         check(&dir, true)?;
         if dir.join("peers.new").try_exists().map_err(debug)? {
