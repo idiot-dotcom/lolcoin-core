@@ -22,7 +22,7 @@ pub struct Comparison {
 }
 
 // The target is inclusive. Only accept targets derived by the validated chain.
-fn block_work(target: [u8; 32]) -> BigUint {
+pub(super) fn block_work(target: [u8; 32]) -> BigUint {
     let range = BigUint::from(1u8) << 256usize;
     range / (BigUint::from_bytes_be(&target) + 1u8)
 }

@@ -42,6 +42,8 @@
 - [x] [Локальная синхронизация диапазонами](node/README.md) и проверка расходящихся веток / Local range sync and partition recovery
 - [x] Лимиты соединений, запросов и сообщений в локальной сети, изоляция разных запусков / Local connection, request and message limits and lab isolation
 - [x] [Явный допуск по PeerId](node/README.md), отзыв и повторное подключение / Local opt-in pairing, revocation and identity replacement
+- [x] Предварительная проверка заголовков и загрузка тел по работе / Headers-first sync and work-gated body downloads
+- [x] Два независимых кошелька, откат и повторное подтверждение перевода / Independent wallets and payment recovery across reorg
 - [ ] Защита внешней сети и продолжение глубоких веток / Public network safeguards and deep fork handling
 - [x] [Закрытая Devnet v2](docs/CLOSED_V2.md) — отдельный Genesis, ID сети, база и домен подписи / Isolated genesis, storage and signing domain
 - [x] Постоянный PeerId, адресная книга и переподключение на localhost / Persistent identity, peer book and loopback redial

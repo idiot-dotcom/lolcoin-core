@@ -110,8 +110,12 @@ impl Chain {
     /// Median time of accepted headers, excluding any candidate.
     /// Для короткой истории сохраняем верхнюю медиану Devnet v1.
     pub fn median_time_past(&self) -> u64 {
-        let start = self.headers.len().saturating_sub(MEDIAN_WINDOW);
-        let mut times: Vec<_> = self.headers[start..].iter().map(|h| h.timestamp).collect();
+        Self::median(&self.headers)
+    }
+
+    fn median(headers: &[Header]) -> u64 {
+        let start = headers.len().saturating_sub(MEDIAN_WINDOW);
+        let mut times: Vec<_> = headers[start..].iter().map(|h| h.timestamp).collect();
         times.sort_unstable();
         times[times.len() / 2]
     }
@@ -133,14 +137,18 @@ impl Chain {
     }
 
     fn target(&self) -> Result<Hash, Error> {
+        Self::target_at(self.height(), self.tip())
+    }
+
+    fn target_at(height: u64, tip: &Header) -> Result<Hash, Error> {
         let anchor = devnet_anchor();
         next_target(
             anchor.target,
             anchor.pow_limit,
             anchor.height,
             anchor.timestamp,
-            self.height(),
-            self.tip().timestamp,
+            height,
+            tip.timestamp,
         )
         .map_err(|e| Error::Consensus(ConsensusError::Difficulty(e)))
     }
@@ -192,6 +200,16 @@ impl Chain {
     }
 
     fn check_header(&self, block: &[u8], now: u64, version: u32) -> Result<Header, Error> {
+        Self::verify_header(&self.headers, self.height(), block, now, version).map(|(h, _)| h)
+    }
+
+    fn verify_header(
+        recent: &[Header],
+        height: u64,
+        block: &[u8],
+        now: u64,
+        version: u32,
+    ) -> Result<(Header, Hash), Error> {
         use ConsensusError::*;
 
         if block.len() > BLOCK_LIMIT {
@@ -204,17 +222,19 @@ impl Chain {
         if header.version != version {
             return Err(Error::Consensus(UnsupportedVersion));
         }
-        if header.previous_hash != self.tip().hash() {
+        let parent = recent.last().ok_or(Error::Size)?;
+        if header.previous_hash != parent.hash() {
             return Err(Error::Consensus(WrongParent));
         }
-        validate_proof_of_work(header.hash(), self.target()?, DEVNET_POW_LIMIT)
+        let target = Self::target_at(height, parent)?;
+        validate_proof_of_work(header.hash(), target, DEVNET_POW_LIMIT)
             .map_err(Error::Consensus)?;
-        if header.timestamp <= self.median_time_past() {
+        if header.timestamp <= Self::median(recent) {
             return Err(Error::Consensus(TimestampTooOld));
         }
         if header.timestamp > now.saturating_add(MAX_FUTURE_SECONDS) {
             return Err(Error::Consensus(TimestampTooFarInFuture));
         }
-        Ok(header)
+        Ok((header, target))
     }
 }

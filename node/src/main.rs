@@ -104,9 +104,9 @@ async fn main() -> Result<(), String> {
         (libp2p::identity::Keypair::generate_ed25519(), None)
     };
     let protocol = if closed {
-        StreamProtocol::new("/lolcoin/closed/v2/1")
+        StreamProtocol::new("/lolcoin/closed/v2/2")
     } else {
-        StreamProtocol::new("/lolcoin/local/v2/draft1/2")
+        StreamProtocol::new("/lolcoin/local/v2/draft1/3")
     };
     let config = rr::Config::default()
         .with_request_timeout(Duration::from_secs(8))
