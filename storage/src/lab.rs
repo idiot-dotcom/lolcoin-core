@@ -6,11 +6,13 @@ pub use payments::Balance;
 
 use crate::{Error, JournaledStore};
 use lolcoin_core::devnet::v2::branches::simulation::Outcome;
+pub use lolcoin_core::devnet::v2::headers::Preview;
 use lolcoin_core::devnet::v2::Origin;
 use lolcoin_core::mempool::v2::Mempool;
 use lolcoin_core::policy::{Locks, Policy};
 use lolcoin_core::policy_codec::Condition;
-use lolcoin_core::wire::{BLOCK_LIMIT, HEADER_SIZE};
+use lolcoin_core::wire::BLOCK_LIMIT;
+pub use lolcoin_core::wire::HEADER_SIZE;
 use lolcoin_core::wire_v2::Output;
 use lolcoin_core::BLOCK_SUBSIDY;
 use std::path::Path;
@@ -149,8 +151,12 @@ impl Node {
 
     /// Read at most one page after a shared anchor. Leave room for a full block.
     pub fn page(&self, base: u64) -> Result<Vec<u8>, Error> {
+        self.page_until(base, u64::MAX)
+    }
+
+    pub fn page_until(&self, base: u64, end: u64) -> Result<Vec<u8>, Error> {
         let mut bytes = Vec::new();
-        let height = self.store.chain().checkpoint().height;
+        let height = self.store.chain().checkpoint().height.min(end);
         let stop = height.min(base.saturating_add(PAGE_BLOCKS as u64));
         for h in base.saturating_add(1)..=stop {
             if !add(&mut bytes, &self.store.block(h)?, PAGE_BYTES) {
@@ -162,9 +168,15 @@ impl Node {
 
     /// Check framing before buffering. The result is a cursor, not a validated tip.
     pub fn page_end(bytes: &[u8]) -> Option<(u64, [u8; 32])> {
-        let blocks = records(bytes, PAGE_BYTES, PAGE_BLOCKS, HEADER_SIZE)?;
-        let hash = lolcoin_core::devnet::v2::block_hash(blocks.last()?)?;
-        Some((blocks.len() as u64, hash))
+        let hashes = Self::page_hashes(bytes)?;
+        Some((hashes.len() as u64, *hashes.last()?))
+    }
+
+    pub fn page_hashes(bytes: &[u8]) -> Option<Vec<[u8; 32]>> {
+        records(bytes, PAGE_BYTES, PAGE_BLOCKS, HEADER_SIZE)?
+            .iter()
+            .map(|block| lolcoin_core::devnet::v2::block_hash(block))
+            .collect()
     }
 
     pub fn transactions(&self) -> Vec<u8> {

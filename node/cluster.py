@@ -10,7 +10,7 @@ import threading
 import time
 
 exe = pathlib.Path("target/debug/lolcoin-node" + (".exe" if sys.platform == "win32" else "")).resolve()
-start = str(int(time.time()) - 9000)
+start = str(int(time.time()) - 18000)
 live = []
 # Public test vector only. Never use as an operator payout address.
 address = "loldev16adfsqvzky9t042tlmfujeq88g8wzuhnm2nzxfd0qgdx3ac82ydq2mkmrr"
@@ -22,6 +22,7 @@ class Peer:
     def __init__(self, port, seed=None, epoch=start, lan=None, payout=address, wallet=None):
         self.port = port
         self.ranges = []
+        self.headers = []
         args = [exe, "--local-demo", str(port), str(port), epoch]
         if seed == "--closed":
             args[1] = "--devnet-v2"
@@ -65,6 +66,8 @@ class Peer:
                 raise AssertionError(f"{self.port} exited: {self.proc.poll()}")
             if line.startswith(prefix):
                 return line
+            if line.startswith("headers "):
+                self.headers.append(line)
             if line.startswith("range "):
                 self.ranges.append(tuple(map(int, re.findall(r"\d+", line))))
             print(self.port, line)
@@ -125,13 +128,14 @@ def vault(cmd, *args, fail=False, pwd=password):
 
 def payments():
     sender = vault("create", "live.vault")
-    recipient = vault("address", "live.vault", "1")
-    assert recipient != sender
+    child = vault("address", "live.vault", "1")
+    recipient = vault("create", "recipient.vault")
+    assert len({child, sender, recipient}) == 3
     assert vault("backup", "live.vault", "copy.vault") == sender
     vault("restore", "copy.vault", "lost.vault", pwd=password + "x", fail=True)
     assert not pathlib.Path(root, "lost.vault").exists()
     assert vault("restore", "copy.vault", "restored.vault") == sender
-    assert vault("address", "restored.vault", "1") == recipient
+    assert vault("address", "restored.vault", "1") == child
     broken = pathlib.Path(root, "copy.vault")
     data = bytearray(broken.read_bytes())
     data[-1] ^= 1
@@ -152,6 +156,15 @@ def payments():
         here.command(f"trust {there.peer_id}")
         here.command(f"remember {there.port} {there.peer_id}")
     b.wait(height=100, peers=1)
+    # Keep an independent competing history with no copy of the payment.
+    c = Peer(39026, "--closed", payout=sender)
+    a.command(f"trust {c.peer_id}")
+    c.command(f"trust {a.peer_id}")
+    c.command(f"connect {a.port} {a.peer_id}")
+    c.wait(height=100, peers=1)
+    a.command(f"revoke {c.peer_id}")
+    c.wait(peers=0)
+    fork = c.command("mine 2")["tip"]
     submitted = a.wallet(send, "submitted ")
     assert re.fullmatch(r"submitted [0-9a-f]{64}", submitted)
     a.balance(0, 99 * coin, coin, coin - 100001000)
@@ -163,12 +176,33 @@ def payments():
     a.wait(height=101, tip=tip, pending=0)
     a.balance(2 * coin - 100001000, 98 * coin)
     b.balance(100000000, coin)
+    # The signed transfer must return to both pools on detachment.
+    a.command(f"trust {c.peer_id}")
+    a.command(f"connect {c.port} {c.peer_id}")
+    a.wait(height=102, tip=fork, pending=1)
+    b.wait(height=102, tip=fork, pending=1)
+    b.balance(0, 0, pending=100000000)
+    a.balance(2 * coin, 99 * coin, coin, coin - 100001000)
+    confirmed = b.command("mine 1")["tip"]
+    for peer in (a, c):
+        peer.wait(height=103, tip=confirmed, pending=0)
+    a.balance(4 * coin - 100001000, 98 * coin)
+    b.balance(100000000, coin)
+    c.stop()
+    print("PASS independent wallets, detached payment requeued and confirmed once")
     a.wallet("lock", "wallet locked")
     a.wallet(send, "wallet-error wallet locked")
     a.stop()
     b.stop()
     b = Peer(39025, "--closed", payout=recipient)
     b.balance(100000000, coin)
+    b.stop()
+    # The recipient can spend with its own file, independently of the sender.
+    b = Peer(39025, "--closed", payout=recipient, wallet="recipient.vault")
+    b.wallet(f"send {sender} 20000000 1000", "submitted ")
+    b.balance(0, coin, 100000000, 79999000)
+    b.command("mine 1")
+    b.balance(79999000, 2 * coin)
     b.stop()
     print("PASS maturity, payment, change, reservation, relay, confirmation and restart")
 
@@ -242,21 +276,28 @@ with tempfile.TemporaryDirectory() as root:
         for n in (a, b, c):
             n.stop()
 
-        # Split at 102. A and B independently mine 36 and 35 blocks.
+        # More than one window of competing headers. Equal work must not
+        # trigger a body download. One extra block then breaks the tie.
         a = Peer(39000)
         b = Peer(39001)
-        winner = a.command("mine 36")
-        loser = b.command("mine 35")
-        assert winner["height"] == "138" and loser["height"] == "137"
+        for peer in (a, b):
+            peer.command("mine 100")
+            assert peer.command("mine 30")["height"] == "232"
         b.stop()
         b = Peer(39001, 39000)
-        b.wait(height=138, tip=winner["tip"], pending=0)
+        skipped = b.expect("headers ")
+        assert skipped.endswith("end=232 skip"), skipped
+        b.wait(height=232)
+        assert not b.ranges
+        winner = a.command("mine 1")
+        b.wait(height=233, tip=winner["tip"], pending=0)
+        assert any(line.endswith("end=233 fetch") for line in b.headers)
         assert len(b.ranges) == 1, b.ranges
         base, end, height = b.ranges[0]
-        assert 0 < base <= 102 and end == height == 138 and end - base > 32
+        assert 0 < base <= 102 and end == height == 233 and end - base > 128
         b.stop()
         b = Peer(39001)
-        b.wait(height=138, tip=winner["tip"], peers=0)
+        b.wait(height=233, tip=winner["tip"], peers=0)
         print("PASS multi-page fork, atomic publication and durable restart")
         a.stop()
         b.stop()
@@ -331,7 +372,7 @@ with tempfile.TemporaryDirectory() as root:
                                 cwd=root, capture_output=True, text=True, timeout=15)
         assert result.returncode != 0 and "Inconsistent" in result.stderr, result
         original = Peer(39000)
-        original.wait(height=138, tip=winner["tip"])
+        original.wait(height=233, tip=winner["tip"])
         original.stop()
         print("PASS isolated genesis, database markers and cross-network journal refusal")
 

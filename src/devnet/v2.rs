@@ -2,6 +2,7 @@
 //! Используем историю заголовков Devnet, но отдельный набор монет.
 
 pub mod branches;
+pub mod headers;
 pub mod replay;
 
 use super::{Hash, Header, BLOCK_LIMIT, HEADER_SIZE};
