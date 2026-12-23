@@ -237,7 +237,11 @@ impl Download {
             return None;
         }
         if self.preview.is_none() {
-            self.preview = Some(node.store.chain().preview(anchor.height, MAX_BLOCKS as u64)?);
+            self.preview = Some(
+                node.store
+                    .chain()
+                    .preview(anchor.height, MAX_BLOCKS as u64)?,
+            );
         }
         let preview = self.preview.as_mut()?;
         let now = clock(node.start);

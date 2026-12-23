@@ -227,7 +227,8 @@ impl Chain {
             return Err(Error::Consensus(WrongParent));
         }
         let target = Self::target_at(height, parent)?;
-        validate_proof_of_work(header.hash(), target, DEVNET_POW_LIMIT).map_err(Error::Consensus)?;
+        validate_proof_of_work(header.hash(), target, DEVNET_POW_LIMIT)
+            .map_err(Error::Consensus)?;
         if header.timestamp <= Self::median(recent) {
             return Err(Error::Consensus(TimestampTooOld));
         }
