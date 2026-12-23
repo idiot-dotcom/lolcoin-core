@@ -245,7 +245,7 @@ impl Download {
         }
         let preview = self.preview.as_mut()?;
         let now = clock(node.start);
-        for bytes in page.headers.chunks_exact(HEADER_SIZE) {
+        for bytes in page.headers.as_chunks::<HEADER_SIZE>().0 {
             self.expected.push_back(preview.push(bytes, now)?);
         }
         let end = Point {
