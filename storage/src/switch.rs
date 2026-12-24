@@ -7,8 +7,8 @@ use lolcoin_core::devnet::v2::branches::{Branch, Comparison};
 use lolcoin_core::devnet::v2::replay::Checkpoint;
 use lolcoin_core::devnet::v2::undo::Effects;
 use lolcoin_core::devnet::v2::{block_hash, transfers, Chain};
-use lolcoin_core::utxo_v2::Utxos;
 use lolcoin_core::mempool::v2::Mempool;
+use lolcoin_core::utxo_v2::Utxos;
 use rocksdb::DB;
 use std::cmp::Ordering;
 
