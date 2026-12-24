@@ -3,7 +3,10 @@ use super::{branches::block_work, Chain, Hash, Header, HEADER_SIZE};
 use crate::chain::MEDIAN_WINDOW;
 use num_bigint::BigUint;
 
+#[derive(Clone)]
 pub struct Preview {
+    base: u64,
+    anchor: Hash,
     recent: Vec<Header>,
     height: u64,
     work: BigUint,
@@ -31,6 +34,8 @@ impl Chain {
             active += block_work(target);
         }
         Some(Preview {
+            base,
+            anchor: headers[end - 1].hash(),
             recent,
             height: base,
             work: BigUint::default(),
@@ -56,6 +61,19 @@ impl Preview {
         Some(hash)
     }
 
+    /// Refresh active work only while the original shared anchor is valid.
+    pub fn refresh(&mut self, chain: &Chain, limit: u64) -> Option<()> {
+        if chain.hash_at(self.base)? != self.anchor {
+            return None;
+        }
+        self.active = chain.preview(self.base, limit)?.active;
+        Some(())
+    }
+
+    pub fn candidate_work(&self) -> &BigUint {
+        &self.work
+    }
+
     pub fn heavier(&self) -> bool {
         self.work > self.active
     }
@@ -69,7 +87,7 @@ mod tests {
 
     #[test]
     fn preflight_rejects_wrong_context_without_moving_the_tip() {
-        let chain = Chain::start(Origin::Closed).unwrap();
+        let mut chain = Chain::start(Origin::Closed).unwrap();
         let before = chain.checkpoint();
         let mut preview = chain.preview(0, 128).unwrap();
         assert!(!preview.heavier());
@@ -93,5 +111,14 @@ mod tests {
         assert!(preview.push(&good.encode(), 60).is_none());
         assert!(preview.heavier());
         assert_eq!(chain.checkpoint(), before);
+
+        // Refreshing a cached fork must include new local work and reject
+        // another network, even when its genesis is at the same height.
+        let lab = Chain::new().unwrap();
+        assert!(preview.refresh(&lab, 128).is_none());
+        chain.history.headers.push(good);
+        assert!(preview.refresh(&chain, 0).is_none());
+        preview.refresh(&chain, 128).unwrap();
+        assert!(!preview.heavier());
     }
 }

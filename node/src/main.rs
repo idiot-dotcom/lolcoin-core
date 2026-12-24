@@ -16,7 +16,7 @@ use libp2p::{noise, tcp, yamux, Multiaddr, PeerId, StreamProtocol, SwarmBuilder}
 use limits::{Budget, PEERS};
 use lolcoin_storage::lab::Node;
 use lolcoin_storage::Error;
-use state::{Download, Page, Poll};
+use state::{Download, ForkIndex, Page, Poll};
 use std::collections::HashMap;
 use std::io::BufRead;
 use std::path::Path;
@@ -138,6 +138,7 @@ async fn main() -> Result<(), String> {
     swarm.listen_on(link.listen(own)).map_err(debug)?;
     let mut budget = Budget::default();
     let mut ports = HashMap::new();
+    let mut forks = ForkIndex::default();
     let mut downloads = HashMap::<_, Download>::new();
     let mut busy = HashMap::new();
     let mut tick = tokio::time::interval(Duration::from_millis(800));
@@ -158,6 +159,7 @@ async fn main() -> Result<(), String> {
                 match words.as_slice() {
                     ["quit"] => break,
                     ["status"] => {}
+                    ["forks"] => forks.report(&node),
                     ["lock"] if closed => {
                         signer = None;
                         println!("wallet locked");
@@ -263,7 +265,7 @@ async fn main() -> Result<(), String> {
                     ["pay", to] => {
                         if let Err(e) = port(to).and_then(|p| node.pay(p)) { println!("rejected {e}"); }
                     }
-                    _ => println!("status | balance [ADDRESS] | send ADDRESS ATOMS FEE | lock | mine N | pay PORT | trust ID | connect PORT ID | remember PORT ID | known | revoke ID | quit"),
+                    _ => println!("status | forks | balance [ADDRESS] | send ADDRESS ATOMS FEE | lock | mine N | pay PORT | trust ID | connect PORT ID | remember PORT ID | known | revoke ID | quit"),
                 }
                 node.status(swarm.connected_peers().count());
             }
@@ -293,7 +295,7 @@ async fn main() -> Result<(), String> {
                         if !access.allowed_peers().contains(&peer) { continue; }
                     }
                     busy.entry(peer).or_insert_with(|| {
-                        let poll = downloads.entry(peer).or_default().poll(&node);
+                        let poll = downloads.entry(peer).or_default().poll(&node, &mut forks);
                         swarm.behaviour_mut().sync.send_request(&peer, poll)
                     });
                 }
@@ -350,7 +352,7 @@ async fn main() -> Result<(), String> {
                             continue;
                         };
                         let Some(download) = downloads.get_mut(&peer) else { continue; };
-                        if !download.accept(&mut node, &data).map_err(debug)? {
+                        if !download.accept(&mut node, &data, &mut forks).map_err(debug)? {
                             downloads.remove(&peer);
                             continue;
                         }

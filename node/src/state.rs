@@ -3,9 +3,11 @@
 use lolcoin_storage::lab::{clock, Node, Preview, HEADER_SIZE, HISTORY, MAX_BLOCKS};
 use lolcoin_storage::Error;
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 
 const MAX_ANCHORS: usize = 80;
 const WINDOW: usize = 128;
+const FORKS: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Point {
@@ -108,6 +110,76 @@ impl Poll {
     }
 }
 
+/// Shared across connections, never across node processes. Only headers
+/// are indexed here. No cached branch can bypass full block validation.
+struct Fork {
+    anchor: Point,
+    tip: Point,
+    checked_against: Point,
+    preview: Preview,
+    hashes: VecDeque<[u8; 32]>,
+}
+
+#[derive(Default)]
+pub struct ForkIndex {
+    entries: VecDeque<Fork>,
+    local: Option<Point>,
+}
+
+impl ForkIndex {
+    fn prune(&mut self, node: &Node, local: Point) {
+        if self.local == Some(local) {
+            return;
+        }
+        let chain = node.store.chain();
+        let changed = |old: Point| chain.hash_at(old.height) != Some(old.hash);
+        if self.local.is_some_and(changed) {
+            self.entries.clear();
+        }
+        self.entries.retain(|fork| {
+            local.height.saturating_sub(fork.anchor.height) <= MAX_BLOCKS as u64
+                && chain.hash_at(fork.anchor.height) == Some(fork.anchor.hash)
+                && chain.hash_at(fork.tip.height) != Some(fork.tip.hash)
+        });
+        self.local = Some(local);
+    }
+
+    fn remember(&mut self, fork: Fork) {
+        // An extended path supersedes its prefix, but siblings remain useful.
+        self.entries.retain(|old| {
+            if old.tip == fork.tip {
+                return false;
+            }
+            if old.anchor != fork.anchor || old.tip.height > fork.tip.height {
+                return true;
+            }
+            let Some(offset) = old.hashes.len().checked_sub(1) else {
+                return false;
+            };
+            fork.hashes.get(offset) != Some(&old.tip.hash)
+        });
+        self.entries.push_front(fork);
+        self.entries.truncate(FORKS);
+    }
+
+    pub fn report(&mut self, node: &Node) {
+        self.prune(node, Point::tip(node));
+        println!("forks count={} limit={FORKS}", self.entries.len());
+        for fork in &self.entries {
+            print!(
+                "fork base={} height={} suffix_work={} hash=",
+                fork.anchor.height,
+                fork.tip.height,
+                fork.preview.candidate_work()
+            );
+            for byte in fork.tip.hash {
+                print!("{byte:02x}");
+            }
+            println!();
+        }
+    }
+}
+
 /// Per-peer state is discarded on timeout, disconnect or local tip change.
 #[derive(Default)]
 pub struct Download {
@@ -117,14 +189,14 @@ pub struct Download {
     anchor: Option<Point>,
     stop: Option<Point>,
     preview: Option<Preview>,
-    expected: std::collections::VecDeque<[u8; 32]>,
+    expected: VecDeque<[u8; 32]>,
     bodies: bool,
     cursor: Option<Point>,
     bytes: Vec<u8>,
 }
 
 impl Download {
-    pub fn poll(&mut self, node: &Node) -> Poll {
+    pub fn poll(&mut self, node: &Node, index: &mut ForkIndex) -> Poll {
         let tip = Point::tip(node);
         if self.local != Some(tip) {
             *self = Self::default();
@@ -148,6 +220,10 @@ impl Download {
                 }
                 height = height.saturating_sub(step);
             }
+            index.prune(node, tip);
+            let room = MAX_ANCHORS.saturating_sub(self.requested.len());
+            let tips = index.entries.iter().take(room).map(|fork| fork.tip);
+            self.requested.splice(1..1, tips);
         }
         Poll {
             start: node.start,
@@ -161,7 +237,12 @@ impl Download {
     }
 
     /// False means the caller must drop this download, including staged bytes.
-    pub fn accept(&mut self, node: &mut Node, page: &Page) -> Result<bool, Error> {
+    pub fn accept(
+        &mut self,
+        node: &mut Node,
+        page: &Page,
+        index: &mut ForkIndex,
+    ) -> Result<bool, Error> {
         let local = Point::tip(node);
         if self.local != Some(local)
             || page.network != node.store.chain().checkpoint().network
@@ -187,7 +268,7 @@ impl Download {
             return Ok(false);
         }
         if !self.bodies {
-            return Ok(self.headers(node, page, local).is_some());
+            return Ok(self.headers(node, page, local, index).is_some());
         }
         let Some(anchor) = self.anchor else {
             return Ok(false);
@@ -226,26 +307,71 @@ impl Download {
         Ok(true)
     }
 
-    fn headers(&mut self, node: &Node, page: &Page, local: Point) -> Option<()> {
+    fn headers(
+        &mut self,
+        node: &Node,
+        page: &Page,
+        local: Point,
+        index: &mut ForkIndex,
+    ) -> Option<()> {
         let distance = page.tip.height.checked_sub(page.base.height)?;
         let count = distance.min(WINDOW as u64) as usize;
         if !page.blocks.is_empty() || page.headers.len() != count * HEADER_SIZE {
             return None;
         }
-        let anchor = *self.anchor.get_or_insert(page.base);
+        let chain = node.store.chain();
+        let mut headers = page.headers.as_chunks::<HEADER_SIZE>().0;
+        if self.preview.is_none() {
+            if chain.hash_at(page.base.height) != Some(page.base.hash) {
+                // Entries can be evicted while the response is in flight.
+                let fork = index.entries.iter().find(|f| f.tip == page.base)?;
+                let mut preview = fork.preview.clone();
+                if fork.checked_against != local {
+                    preview.refresh(chain, MAX_BLOCKS as u64)?;
+                }
+                self.anchor = Some(fork.anchor);
+                self.expected.clone_from(&fork.hashes);
+                self.preview = Some(preview);
+                let reused = self.expected.len();
+                println!("resume height={} reused={reused}", page.base.height);
+            } else {
+                // A sparse locator may precede the real split by many blocks.
+                let mut base = page.base;
+                while let Some(next) = headers.first() {
+                    if chain.header_bytes(base.height + 1).as_ref() != Some(next) {
+                        break;
+                    }
+                    base.height += 1;
+                    base.hash = chain.hash_at(base.height)?;
+                    headers = &headers[1..];
+                }
+                self.anchor = Some(base);
+                if headers.is_empty() {
+                    if base.height == page.tip.height {
+                        if base != page.tip {
+                            return None;
+                        }
+                        *self = Self::default();
+                        self.local = Some(local);
+                        self.known = Some(base);
+                    } else {
+                        self.stop = Some(page.tip);
+                        self.cursor = Some(base);
+                    }
+                    return Some(());
+                }
+            }
+        }
+        let anchor = self.anchor?;
         if anchor != local && page.tip.height.checked_sub(anchor.height)? > MAX_BLOCKS as u64 {
             return None;
         }
         if self.preview.is_none() {
-            self.preview = Some(
-                node.store
-                    .chain()
-                    .preview(anchor.height, MAX_BLOCKS as u64)?,
-            );
+            self.preview = Some(chain.preview(anchor.height, MAX_BLOCKS as u64)?);
         }
         let preview = self.preview.as_mut()?;
         let now = clock(node.start);
-        for bytes in page.headers.as_chunks::<HEADER_SIZE>().0 {
+        for bytes in headers {
             self.expected.push_back(preview.push(bytes, now)?);
         }
         let end = Point {
@@ -256,6 +382,15 @@ impl Download {
             return None;
         }
         self.known = None;
+        if anchor != local && !preview.heavier() {
+            index.remember(Fork {
+                anchor,
+                tip: end,
+                checked_against: local,
+                preview: preview.clone(),
+                hashes: self.expected.clone(),
+            });
+        }
         if anchor != local && end != page.tip {
             self.stop = Some(page.tip);
             self.cursor = Some(end);

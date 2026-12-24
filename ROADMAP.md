@@ -35,7 +35,8 @@
 - [x] [Фаззинг повторной проверки](fuzz/fuzz_targets/replay_v2.rs) и проверка обрыва файла после остановки процесса / Replay fuzzing and interrupted file fixture
 - [x] [#36 — сравнение веток](docs/BRANCH_WORK.md) и атомарная смена ветки в RocksDB / Atomic branch switch
 - [x] [Откат недавних блоков](storage/README.md) без повторной проверки общего префикса / Bounded UTXO undo for recent forks
-- [ ] Индекс альтернативных веток и откат за границами окна / Side-branch index and deeper rollback
+- [x] [Индекс заголовков альтернативных веток](node/README.md#forks) в памяти узла / Bounded in-memory side-branch header index
+- [ ] Восстановление индекса после перезапуска и откат за пределами окна / Persistent fork index and deeper rollback
 - [x] [RocksDB #32](storage/README.md) — атомарная запись, восстановление после сбоя и проверка на диске / Atomic persistence, crash recovery and disk tests
 - [x] [Полные блоки v2](docs/WIRE_V2.md) — закрытая Devnet / Closed Devnet (#25)
 - [x] Подключить закрытую Devnet к Chain / Closed Devnet chain integration

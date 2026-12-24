@@ -134,3 +134,13 @@ Closed Devnet only. No independent security audit. LOLDEV01 stores an OS-generat
 Back up the encrypted file to a separate device, keep its password separately and verify derived addresses after restoring to a fresh path. Record used indices. Only the chosen child is kept for signing. Protect the console while unlocked. Lock or stop after use. The optional leading --password-stdin is for a trusted private pipe only, one newline-terminated password line, twice for creation. Do not use a terminal, command-line password or a logged shell pipeline. The remaining input controls the node.
 
 Amounts and fees are integer atoms. Only confirmed available outputs can fund payments. Check the active chain after submission. Pending change is separate from reserved inputs. No automatic resubmission after restart.
+
+## Forks
+
+Команда `forks` показывает число сохранённых альтернативных веток и лимит. Для каждой записи выводятся высота общего блока (`base`), высота и хеш проверенной вершины и работа после общей точки (`suffix_work`). Ветки с разными точками отсчёта нельзя сравнивать по этому числу напрямую.
+
+Узел сохраняет в оперативной памяти до восьми альтернативных последовательностей, каждая до 4096 хешей заголовков, вместе с контекстом проверки времени и работы. Запись создаётся для проверенного участка, пока его работа не превышает работу активной ветки. Продолжение заменяет свой префикс. При переполнении первой удаляется самая старая запись. Индекс не содержит полных блоков, UTXO, адресов или разрешений соседей.
+
+Временный разрыв связи и замена соседа не стирают этот индекс. Когда другая сторона подтверждает сохранённую точку, строка `resume height=232 reused=130` означает, что узел продолжает с блока 233, используя 130 проверенных заголовков. Если местная цепочка выросла, работа активного участка пересчитывается перед продолжением. Смена местной ветки со снятием прежней вершины и перезапуск узла очищают индекс. Состояние незавершённой загрузки тел по-прежнему сбрасывается при разрыве связи. Для переключения требуются все полные блоки после уточнённой общей точки и их обычная проверка.
+
+The `forks` command lists up to eight volatile alternative header paths with their shared height, tip and suffix work. Work is relative to the indicated base. The node advertises cached tips in its existing block locator. A replacement peer can extend the same path after disconnect. Header equality with the active chain refines sparse locators before body requests. Locally extended chains require updated active work. Detaching the local tip or restarting clears the index. Only validated header state is reusable. Block validation and peer admission are unchanged.

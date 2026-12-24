@@ -289,12 +289,22 @@ with tempfile.TemporaryDirectory() as root:
         assert skipped.endswith("end=232 skip"), skipped
         b.wait(height=232)
         assert not b.ranges
+        assert b.wallet("forks", "forks ") == "forks count=1 limit=8"
+        # A fresh Noise identity can extend the same verified branch.
+        old_peer = a.peer_id
+        a.stop()
+        b.wait(peers=0)
+        a = Peer(39000)
+        assert a.peer_id != old_peer
         winner = a.command("mine 1")
+        assert b.expect("resume ") == "resume height=232 reused=130"
         b.wait(height=233, tip=winner["tip"], pending=0)
         assert any(line.endswith("end=233 fetch") for line in b.headers)
         assert len(b.ranges) == 1, b.ranges
         base, end, height = b.ranges[0]
-        assert 0 < base <= 102 and end == height == 233 and end - base > 128
+        assert base == 102 and end == height == 233
+        assert b.wallet("forks", "forks ") == "forks count=0 limit=8"
+        print("PASS 130 indexed headers reused after peer replacement, exact fork at 102")
         b.stop()
         b = Peer(39001)
         b.wait(height=233, tip=winner["tip"], peers=0)
