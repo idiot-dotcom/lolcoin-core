@@ -321,6 +321,64 @@ fn fork_histories() -> (Chain, Blocks, Chain, Blocks) {
 }
 
 #[test]
+fn refused_reorg_restores_the_spend_and_undo_window() {
+    let (mut chain, _, fast, right) = fork_histories();
+    let before = chain.checkpoint();
+    let depth = chain.undo_depth();
+    let view = fast.snapshot();
+    let source = *view.coins.iter().find(|(_, c)| c.height == 1).unwrap().0;
+    let mut calls = 0;
+    for _ in 0..2 {
+        let result = chain.try_recent(105, &right[105..], 7560, |new, fork, effects| {
+            calls += 1;
+            assert_eq!(fork.common_height, 105);
+            assert_eq!(new.checkpoint(), fast.checkpoint());
+            assert!(effects.points.contains(&source));
+            assert!(new.snapshot().coins.contains_key(&source));
+            Err(Error::ReopenRequired)
+        });
+        assert!(matches!(result, Err(Error::ReopenRequired)));
+        assert_eq!(chain.checkpoint(), before);
+        assert_eq!(chain.undo_depth(), depth);
+        assert!(!chain.snapshot().coins.contains_key(&source));
+    }
+    assert_eq!(calls, 2);
+}
+
+#[test]
+fn old_anchor_uses_replay_then_recent_extension_survives_reopen() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("state");
+    let mut store = JournaledStore::create(&path).unwrap();
+    let mut reference = Chain::new().unwrap();
+    let mut blocks = Vec::new();
+    for _ in 0..257 {
+        let block = candidate(&reference);
+        reference.append_at(&block, 16000).unwrap();
+        blocks.push(block);
+    }
+    assert_eq!(reference.undo_depth(), 256);
+    let missed = reference.try_recent::<Error>(0, &[], 16000, |_, _, _| {
+        panic!("evicted state must not be used")
+    });
+    assert_eq!(missed.unwrap(), None);
+    let outcome = store.consider(&blocks, 16000).unwrap();
+    assert!(matches!(outcome, Outcome::Switched(_)));
+    assert_eq!(store.chain().checkpoint(), reference.checkpoint());
+    assert_eq!(store.consider(&blocks, 16000).unwrap(), Outcome::Equal);
+    let block = candidate(&reference);
+    reference.append_at(&block, 16000).unwrap();
+    store
+        .consider_suffix(257, &[block], 16000, &mut Vec::new(), 0)
+        .unwrap();
+    drop(store);
+    let (store, status) = JournaledStore::open(&path, 16000).unwrap();
+    assert_eq!(status, Recovery::Clean);
+    assert_eq!(store.chain().checkpoint(), reference.checkpoint());
+    assert_eq!(store.chain().undo_depth(), 256);
+}
+
+#[test]
 fn shorter_fork_restores_spent_coin_and_removes_stale_records() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("state");
@@ -340,6 +398,7 @@ fn shorter_fork_restores_spent_coin_and_removes_stale_records() {
     let (mut store, status) = JournaledStore::open(&path, 7560).unwrap();
     assert_eq!(status, Recovery::Clean);
     let mut pending = Vec::new();
+    assert_eq!(store.chain().undo_depth(), 126);
     // A suffix that skips its first block cannot extend the selected anchor.
     let bad = store.consider_suffix(105, &right[106..], 7560, &mut pending, 1_000_000);
     assert!(matches!(bad, Err(Error::Block(_))));

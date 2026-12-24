@@ -4,6 +4,7 @@
 pub mod branches;
 pub mod headers;
 pub mod replay;
+pub mod undo;
 
 use super::{Hash, Header, BLOCK_LIMIT, HEADER_SIZE};
 use crate::policy_codec::Condition;
@@ -50,6 +51,7 @@ pub struct BlockUpdate<'a> {
 pub struct Chain {
     history: super::Chain,
     coins: Utxos,
+    recent: undo::Cache,
 }
 
 fn frame(block: &mut Vec<u8>, bytes: &[u8]) -> Result<(), Error> {
@@ -141,6 +143,7 @@ impl Chain {
         Ok(Self {
             history,
             coins: Utxos::new(),
+            recent: undo::Cache::default(),
         })
     }
 
@@ -214,14 +217,17 @@ impl Chain {
         persist: impl FnOnce(BlockUpdate<'_>) -> Result<(), E>,
     ) -> Result<u128, E> {
         let (header, changes) = self.prepare_block(block, now)?;
+        let target = self.history.target().map_err(Error::Header)?;
         persist(BlockUpdate {
             height: self.history.height() + 1,
             header: &header,
             created: &changes.created,
             spent: &changes.spent,
         })?;
-        let fees = changes.commit(&mut self.coins);
+        let fees = changes.fees;
+        let delta = undo::Delta::apply(block, target, changes, &mut self.coins);
         self.history.headers.push(header);
+        self.recent.push(delta);
         Ok(fees)
     }
 
