@@ -31,7 +31,7 @@ python cluster.py
 
 Для обычного продолжения узел закрепляет конец окна и сверяет хеш каждого заголовка при загрузке до 32 полных блоков за ответ. Ветка с расхождением проверяется по заголовкам до закреплённой вершины и публикуется за одно переключение после полной проверки блоков. Смена локальной вершины другим источником, обрыв связи или несовпадение данных сбрасывают запрос.
 
-Ограничения от выбранной общей точки — до 4096 заголовков с каждой стороны развилки и до 4 000 000 байт тел конкурирующей ветки на соседа. При превышении узел не переключается. Это ограничение прототипа, не правило консенсуса. Проверка на диске пока повторно обходит всю историю. Файловый импорт и экспорт не менялись.
+Ограничения от выбранной общей точки — до 4096 заголовков с каждой стороны развилки и до 4 000 000 байт тел конкурирующей ветки на соседа. При превышении узел не переключается. Это ограничение прототипа, не правило консенсуса. Для недавних развилок применяется [откат UTXO](../storage/README.md), для остальных — полная перепроверка. Файловый импорт и экспорт не менялись.
 
 ## Ограничения соединений
 
@@ -59,7 +59,7 @@ python cluster.py
 
 ## Scope
 
-Local trusted processes only. No real funds. Each participant's signing key is public. TCP on 127.0.0.1, ports 39000–39031, Noise, Yamux and CBOR request/response. A seed introduces other local ports. A fresh transport identity is generated per process. The polling interval is 800 ms. The lab uses draft1/3 and closed Devnet uses /lolcoin/closed/v2/2. Upgrade peers together. The node verifies up to 128 headers per request using local consensus checks, then fetches bodies only for strictly heavier candidates. Each block header must match the preview. Extensions commit by page, forks in a single validated switch. Each body page is limited to 32 blocks and 1,000,004 framed bytes. Fork staging permits 4096 headers on either side of the selected anchor and 4 MB of candidate block data. Failed requests reset staging. Full local replay still scales with history.
+Local trusted processes only. No real funds. Each participant's signing key is public. TCP on 127.0.0.1, ports 39000–39031, Noise, Yamux and CBOR request/response. A seed introduces other local ports. A fresh transport identity is generated per process. The polling interval is 800 ms. The lab uses draft1/3 and closed Devnet uses /lolcoin/closed/v2/2. Upgrade peers together. The node verifies up to 128 headers per request using local consensus checks, then fetches bodies only for strictly heavier candidates. Each block header must match the preview. Extensions commit by page, forks in a single validated switch. Each body page is limited to 32 blocks and 1,000,004 framed bytes. Fork staging permits 4096 headers on either side of the selected anchor and 4 MB of candidate block data. Failed requests reset staging. Recent forks use bounded UTXO undo. Deep forks still require full replay.
 
 The transport admits eight connections, at most six inbound and one per PeerId. Pending outgoing and incoming limits are four each. Retry delay is four seconds per port. Discovered pairs dial from the higher port to the lower one. The seed can be in either direction. CBOR read limits are 16 KiB per request and 1,300,000 bytes per response. A rolling one-second window permits four requests per peer and 24 overall before history lookup. Disconnects leave the global window intact. Mismatched lab requests disconnect the peer. These are local resource limits, not consensus rules.
 

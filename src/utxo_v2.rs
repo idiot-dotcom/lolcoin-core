@@ -78,12 +78,23 @@ pub fn apply_batch(
 
 impl Changes {
     pub(crate) fn commit(self, coins: &mut Utxos) -> u128 {
+        self.commit_tracking(coins, |_, _| {})
+    }
+
+    pub(crate) fn commit_tracking(
+        self,
+        coins: &mut Utxos,
+        mut record: impl FnMut(OutPoint, Option<Coin>),
+    ) -> u128 {
         for point in &self.spent {
-            coins.remove(point);
+            if let Some(previous) = coins.remove(point) {
+                record(*point, Some(previous));
+            }
         }
         for (point, coin) in self.created {
             // Потомок мог уже потратить выход родителя в этом же пакете.
             if !self.spent.contains(&point) {
+                record(point, None);
                 coins.insert(point, coin);
             }
         }
