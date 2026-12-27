@@ -78,6 +78,22 @@ The standalone experiment requires exactly M signatures in increasing index orde
 | 8 | Devnet, Testnet, нагрузка, независимый аудит и проверка экономики | Devnet, testnet, load testing, independent audit and economic review |
 | 9 | Запуск Mainnet и постепенная децентрализация | Mainnet launch and gradual decentralization |
 
+## Ближайший этап: ручной QA и настольные приложения / Next: physical QA and desktop tools
+
+Владелец подтвердил наличие второго ПК. Испытания на физических компьютерах и разработка утилитарных приложений выполняются параллельно с #36 и #42. Windows x64 — первый приоритет, Linux x64 — второй. Не откладывать CLI-испытания до появления GUI. Не открывать публичные порты и не изменять консенсус.
+
+The owner has a second PC. Physical QA and minimal desktop tools can proceed alongside #36 and #42. Windows x64 first, Linux x64 next. Do not wait for GUI to begin CLI testing. No public listeners or consensus changes.
+
+- [ ] P0 · [#42](https://github.com/idiot-dotcom/lolcoin-core/issues/42) — ручное испытание на двух реальных ПК в частной сети по [инструкции и чек-листу](docs/DEVNET_TWO_PC_QA.md): одинаковые сборки, независимые кошельки, награды, два перевода, совпадение tip и балансов, перезапуск, восстановление связи, отзыв и фиксация результатов. / Two physical PCs, private LAN, evidence recorded.
+- [ ] P0 · [#62 — LOLCOIN Wallet](https://github.com/idiot-dotcom/lolcoin-core/issues/62) — отдельный настольный GUI: адрес, доступный/незрелый/зарезервированный/неподтверждённый баланс, отправка и комиссия, история и состояние узла, создание/блокировка/резервирование/восстановление зашифрованного кошелька. / Minimal desktop wallet with verified state, payments and recovery.
+- [ ] P0 · [#61 — LOLCOIN Miner](https://github.com/idiot-dotcom/lolcoin-core/issues/61) — отдельный настольный GUI для solo CPU: явный запуск/остановка, адрес награды, ограничение потоков, измеряемый хешрейт, блоки, награды, сложность, состояние узла и журнал. / Minimal desktop miner with explicit controls and measured metrics.
+- [ ] P0 · Общий защищённый локальный интерфейс к существующему узлу/ядру; GUI не дублируют консенсус, подписи или UTXO, не публикуют сетевой RPC и не передают пароли через аргументы/логи. Рассмотреть Rust + egui/eframe после оценки лицензий, зависимостей и сборки. / Reuse core via protected local interface; evaluate toolkit, avoid public RPC and secret exposure.
+- [ ] P0 · CI-сборки Wallet, Miner и Node под Windows/Linux: согласованная версия дерева, SHA-256, инструкции, отсутствие секретов, целевые автоматические и ручные проверки на двух ПК. / Matching tested artifacts and manual QA.
+- [ ] P1 · Закрыть критические дефекты #36/#42, проверить безопасность и отказоустойчивость кошелька независимо; только затем переходить к публичному Testnet. / Resolve blockers and independently review security before public Testnet.
+- [ ] P1 · API и обозреватель, мониторинг, полноценный solo mining, затем пулы; мобильный и браузерный кошельки после настольного этапа. / API, explorer, monitoring, production mining, pools and later mobile/web.
+
+Приоритет дизайна: функциональность, точность данных, читаемость, минимальный интерфейс. Не показывать фиктивные метрики. Не считать desktop/физический стенд готовым по результатам CI без соответствующих проверок. / Functional, truthful, minimal UI; do not mark physical or desktop QA complete on CI alone.
+
 Открытые критические дефекты блокируют переход к следующему этапу. Локальные тестовые монеты не переносятся в другие сети.
 
 Open critical defects block progression. Local demo rewards never migrate to other networks.
