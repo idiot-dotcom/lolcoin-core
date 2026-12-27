@@ -264,7 +264,9 @@ fn explorer_pages_authenticated_transfers_in_block_order() {
     }
     let batch: Vec<_> = transfers.iter().map(Vec::as_slice).collect();
     let reward = payout(BLOCK_SUBSIDY + 33);
-    let mut block = chain.mine_candidate(6060, &reward, &batch, 100_000).unwrap();
+    let mut block = chain
+        .mine_candidate(6060, &reward, &batch, 100_000)
+        .unwrap();
     chain.append_at(&block, 6060).unwrap();
     let page = chain.inspect_block(101, &block, 0).unwrap();
     assert_eq!(page.transfers, 33);
