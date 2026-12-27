@@ -247,6 +247,37 @@ fn reopen_ten_thousand_dependent_spends() {
 }
 
 #[test]
+fn explorer_pages_authenticated_transfers_in_block_order() {
+    let mut chain = Chain::new().unwrap();
+    for height in 1..=100 {
+        chain.append_at(&candidate(&chain), height * 60).unwrap();
+    }
+    let view = chain.snapshot();
+    let mut point = *view.coins.iter().find(|(_, c)| c.height == 1).unwrap().0;
+    let mut transfers = Vec::new();
+    let mut ids = Vec::new();
+    for fee in 0..33 {
+        let (next, bytes) = spend(view.network, point, BLOCK_SUBSIDY - fee);
+        transfers.push(bytes);
+        ids.push(next.txid);
+        point = next;
+    }
+    let batch: Vec<_> = transfers.iter().map(Vec::as_slice).collect();
+    let reward = payout(BLOCK_SUBSIDY + 33);
+    let mut block = chain.mine_candidate(6060, &reward, &batch, 100_000).unwrap();
+    chain.append_at(&block, 6060).unwrap();
+    let page = chain.inspect_block(101, &block, 0).unwrap();
+    assert_eq!(page.transfers, 33);
+    assert_eq!(page.ids, ids[..32]);
+    let last = chain.inspect_block(101, &block, 32).unwrap();
+    assert_eq!(last.ids, ids[32..]);
+    assert!(chain.inspect_block(101, &block, 33).is_none());
+    assert!(chain.inspect_block(100, &block, 0).is_none());
+    *block.last_mut().unwrap() ^= 1;
+    assert!(chain.inspect_block(101, &block, 0).is_none());
+}
+
+#[test]
 fn reject_changed_block_header_and_coin_without_repair() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("db");

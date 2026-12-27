@@ -2,6 +2,7 @@
 mod demo;
 mod payments;
 
+pub use lolcoin_core::devnet::v2::inspect::BlockPage;
 pub use payments::Balance;
 
 use crate::{Error, JournaledStore};
@@ -273,6 +274,19 @@ impl Node {
         pool.admit(&tx).map_err(|e| format!("{e:?}"))?;
         self.pending = pool.into_ordered();
         Ok(())
+    }
+
+    pub fn block_page(&self, height: u64, offset: usize) -> Result<Option<BlockPage>, Error> {
+        let chain = self.store.chain();
+        if height > chain.checkpoint().height {
+            return Ok(None);
+        }
+        let bytes = if height == 0 {
+            Vec::new()
+        } else {
+            self.store.block(height)?
+        };
+        Ok(chain.inspect_block(height, &bytes, offset))
     }
 
     pub fn status(&self, peers: usize) {

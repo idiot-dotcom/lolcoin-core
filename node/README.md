@@ -186,3 +186,13 @@ Amounts and fees are integer atoms. Only confirmed available outputs can fund pa
 При штатном выходе через `quit` или Ctrl+C узел сохраняет заголовки в `forks-v1.bin` рядом с базой. При запуске он сверяет сеть, время старта и активную вершину, заново проверяет заголовки и вычисляет работу. Ошибка чтения, повреждение или несовместимость снимка оставляют индекс пустым. После аварийного завершения последние записи могут потеряться. Файл можно удалить при остановленном узле.
 
 The `forks` command lists up to eight alternative header paths with their shared height, tip and suffix work. Work is relative to the indicated base. The node advertises cached tips in its existing block locator. A replacement peer can extend the same path after disconnect. Header equality with the active chain refines sparse locators before body requests. Locally extended chains require updated active work. Detaching the local tip clears the index. Clean shutdown atomically replaces an optional forks-v1.bin snapshot. Startup requires matching network, epoch and active tip and revalidates the raw headers, recomputing work. Invalid snapshots are discarded. A crash can lose cache updates. Only validated header state is reusable. Block validation and peer admission are unchanged.
+
+## Block explorer
+
+Введите `block 0` для Genesis или `block 101` для блока на высоте 101 активной цепочки. Ответ начинается с `block ` и содержит одну строку JSON. Затем узел печатает обычный status. Команда работает через локальный стандартный ввод без сетевого API. При ошибке возвращается `block-error`. После реорганизации повторите запрос по высоте и сравните hash.
+
+- `hash`, `previous`, `network`, `tip` и `merkle_root` — хеши в hex. `confirmations` включает сам блок.
+- `timestamp` — время из заголовка Devnet. `reward_atoms` — фактическая сумма выхода награды.
+- `transfers` исключает награду. `txids` содержит до 32 идентификаторов в порядке блока. Для следующей страницы используйте `block 101 32`, если в блоке больше 32 переводов. Сверяйте hash между страницами. Идентификатор из `submitted` можно найти в этом массиве.
+
+Use `block HEIGHT [OFFSET]` on local stdin. The line prefixed by `block ` carries JSON for the active chain, followed by status. Errors start with `block-error`. Each read checks the stored block against the active header and its Merkle root. Genesis has no reward. Confirmations include the block itself. Timestamp uses the Devnet header clock. Transfers exclude the reward. Each page lists up to 32 transaction IDs starting at the zero-based offset. Compare block hashes across pages and recheck after a reorganization. No HTTP listener or transaction index is required.

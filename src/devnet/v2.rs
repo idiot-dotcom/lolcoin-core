@@ -3,6 +3,7 @@
 
 pub mod branches;
 pub mod headers;
+pub mod inspect;
 pub mod replay;
 pub mod undo;
 

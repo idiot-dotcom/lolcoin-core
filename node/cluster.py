@@ -1,4 +1,5 @@
 """Private three-process libp2p lab, including loss of the seed."""
+import json
 import os
 import pathlib
 import queue
@@ -99,6 +100,9 @@ class Peer:
         self.expect("status ")
         return line
 
+    def block(self, height):
+        return json.loads(self.wallet(f"block {height}", "block ")[6:])
+
     def balance(self, available, immature, reserved=0, pending=0):
         actual = self.wallet("balance", "balance ")
         assert actual == (f"balance available={available} immature={immature} "
@@ -156,6 +160,11 @@ def payments():
     a = Peer(39024, "--closed", payout="auto", wallet="restored.vault")
     b = Peer(39025, "--closed", payout=recipient)
     coin = 5_000_000_000
+    origin = a.block(0)
+    assert origin["network"] == origin["hash"] == genesis
+    assert origin["reward_atoms"] == 0 and origin["txids"] == []
+    a.wallet("block 1", "block-error unavailable")
+    a.wallet("block -1", "block-error invalid arguments")
     a.command("mine 99")
     a.balance(0, 99 * coin)
     send = f"send {recipient} 100000000 1000"
@@ -186,6 +195,12 @@ def payments():
     a.wait(height=101, tip=tip, pending=0)
     a.balance(2 * coin - 100001000, 98 * coin)
     b.balance(100000000, coin)
+    paid = a.block(101)
+    assert paid["hash"] == paid["tip"] == tip
+    assert paid["previous"] == a.block(100)["hash"]
+    assert paid["txids"] == [submitted.split()[1]] and paid["transfers"] == 1
+    assert paid["reward_atoms"] == coin and paid["confirmations"] == 1
+    a.wallet("block 101 1", "block-error unavailable")
     # The signed transfer must return to both pools on detachment.
     a.command(f"trust {c.peer_id}")
     a.command(f"connect {c.port} {c.peer_id}")
@@ -193,12 +208,17 @@ def payments():
     b.wait(height=102, tip=fork, pending=1)
     b.balance(0, 0, pending=100000000)
     a.balance(2 * coin, 99 * coin, coin, coin - 100001000)
+    replaced = a.block(101)
+    assert replaced["hash"] != tip and replaced["confirmations"] == 2
+    assert replaced["txids"] == [] and replaced["tip"] == fork
     confirmed = b.command("mine 1")["tip"]
     for peer in (a, c):
         peer.wait(height=103, tip=confirmed, pending=0)
     a.balance(4 * coin - 100001000, 98 * coin)
     b.balance(100000000, coin)
     c.stop()
+    assert a.block(103)["txids"] == paid["txids"]
+    print("PASS active block explorer tracks detachment and reconfirmation")
     print("PASS independent wallets, detached payment requeued and confirmed once")
     a.wallet("lock", "wallet locked")
     a.wallet(send, "wallet-error wallet locked")

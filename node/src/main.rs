@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 //! Loopback lab and explicitly paired private Devnet v2.
 
+mod explorer;
 mod limits;
 mod link;
 mod profile;
@@ -163,6 +164,8 @@ async fn main() -> Result<(), String> {
                 match words.as_slice() {
                     ["quit"] => break,
                     ["status"] => {}
+                    ["block", height] => explorer::show(&node, height, "0"),
+                    ["block", height, offset] => explorer::show(&node, height, offset),
                     ["forks"] => forks.report(&node),
                     ["lock"] if closed => {
                         signer = None;
@@ -286,7 +289,7 @@ async fn main() -> Result<(), String> {
                     ["pay", to] => {
                         if let Err(e) = port(to).and_then(|p| node.pay(p)) { println!("rejected {e}"); }
                     }
-                    _ => println!("status | forks | balance [ADDRESS] | send ADDRESS ATOMS FEE | lock | mine N | pay PORT | pair TARGET ID | trust ID | connect PORT ID | remember PORT ID | known | revoke ID | quit"),
+                    _ => println!("status | block HEIGHT [OFFSET] | forks | balance [ADDRESS] | send ADDRESS ATOMS FEE | lock | mine N | pay PORT | pair TARGET ID | trust ID | connect PORT ID | remember PORT ID | known | revoke ID | quit"),
                 }
                 node.status(swarm.connected_peers().count());
             }
