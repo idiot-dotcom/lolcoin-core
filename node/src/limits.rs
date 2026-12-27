@@ -25,6 +25,7 @@ pub struct Budget {
     recent: VecDeque<Instant>,
     peers: HashMap<PeerId, VecDeque<Instant>>,
     dials: [Option<Instant>; 32],
+    polls: HashMap<PeerId, Instant>,
 }
 
 fn expire(times: &mut VecDeque<Instant>, now: Instant) {
@@ -52,7 +53,20 @@ impl Budget {
         true
     }
 
+    /// Pace actual sends, including after a delayed timer. At most three
+    /// sends per second per connected peer, even during catch-up.
+    pub fn poll(&mut self, peer: PeerId, active: bool, now: Instant) -> bool {
+        let delay = Duration::from_millis(if active { 350 } else { 800 });
+        let elapsed = self.polls.get(&peer).map(|last| now.duration_since(*last));
+        if elapsed.is_some_and(|time| time < delay) {
+            return false;
+        }
+        self.polls.insert(peer, now);
+        true
+    }
+
     pub fn closed(&mut self, peer: &PeerId) {
+        self.polls.remove(peer);
         self.peers.remove(peer);
     }
 
@@ -89,6 +103,23 @@ mod tests {
         let next = PeerId::random();
         assert!(!budget.allow(next, now + Duration::from_millis(999)));
         assert!(budget.allow(next, now + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn follow_up_requests_are_paced_and_return_to_idle() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let peer = PeerId::random();
+        let mut budget = Budget::default();
+        assert!(budget.poll(peer, false, start));
+        assert!(!budget.poll(peer, true, at(349)));
+        assert!(budget.poll(peer, true, at(350)));
+        assert!(budget.poll(peer, true, at(700)));
+        assert!(!budget.poll(peer, true, at(999)));
+        assert!(!budget.poll(peer, false, at(1499)));
+        assert!(budget.poll(peer, false, at(1500)));
+        budget.closed(&peer);
+        assert!(budget.poll(peer, false, at(1501)));
     }
 
     #[test]
