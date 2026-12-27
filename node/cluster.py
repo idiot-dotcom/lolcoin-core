@@ -35,14 +35,17 @@ class Peer:
         if lan is not None:
             ip, network = lan
             assert wallet and os.getuid() != 0
+            data = pathlib.Path(root, f"lan-{port}")
+            data.mkdir(mode=0o700, exist_ok=True)
             source = pathlib.Path(root, wallet).resolve(strict=True)
             args = ["docker", "run", "--rm", "-i", "--network", network, "--ip", ip,
                     "--name", f"{network}-{port}", "--cap-drop=ALL", "--user", f"{os.getuid()}:{os.getgid()}",
                     "--security-opt=no-new-privileges", "--read-only", "--tmpfs", "/tmp:mode=1777",
                     "--mount", f"type=bind,src={exe},dst=/node,readonly",
+                    "--mount", f"type=bind,src={data},dst=/data",
                     "--mount", f"type=bind,src={source},dst=/own.vault,readonly",
                     "ubuntu:24.04", "/node", "--password-stdin", "--devnet-v2",
-                    "/tmp/chain", str(port), epoch, payout, "--wallet", "/own.vault", "0",
+                    "/data/chain", str(port), epoch, payout, "--wallet", "/own.vault", "0",
                     "--lan", ip]
         self.proc = subprocess.Popen(args, cwd=root, text=True, stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -228,7 +231,20 @@ def isolated_lan():
         for here, there, ip in ((first, second, ips[1]), (second, first, ips[0])):
             here.command(f"trust {there.peer_id}")
             here.command(f"remember {ip}:{there.port} {there.peer_id}")
+        # Interrupt initial sync after publication of the first verified page.
+        assert second.expect("range ") == "range base=0 end=32 local=32"
+        identities = first.peer_id, second.peer_id
+        second.stop()
+        first.stop()
+        second = Peer(39023, lan=(ips[1], network), payout=recipient, wallet="second.vault")
+        partial = second.wait(peers=0)
+        height = int(partial["height"])
+        assert height in (32, 64, 96), partial
+        first = Peer(39022, lan=(ips[0], network), payout=sender, wallet="first.vault")
+        assert (first.peer_id, second.peer_id) == identities
         second.wait(height=100, tip=tip, utxos=100, peers=1)
+        assert second.ranges[0][0] == height, second.ranges
+        print(f"PASS private IPv4 pinned redial resumed at {height} after both nodes restarted")
         first.balance(coin, 99 * coin)
         first.wallet(f"send {recipient} 100000000 1000", "submitted ")
         second.wait(pending=1)

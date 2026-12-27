@@ -200,6 +200,10 @@ pub struct Download {
 }
 
 impl Download {
+    pub fn in_progress(&self, node: &Node) -> bool {
+        self.cursor.is_some() && self.local == Some(Point::tip(node))
+    }
+
     pub fn poll(&mut self, node: &Node, index: &mut ForkIndex) -> Poll {
         let tip = Point::tip(node);
         if self.local != Some(tip) {

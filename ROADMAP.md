@@ -51,6 +51,7 @@
 - [ ] Защита внешней сети и продолжение глубоких веток / Public network safeguards and deep fork handling
 - [x] [Закрытая Devnet v2](docs/CLOSED_V2.md) — отдельный Genesis, ID сети, база и домен подписи / Isolated genesis, storage and signing domain
 - [x] Постоянный PeerId, адресная книга и переподключение на localhost / Persistent identity, peer book and loopback redial
+- [x] Продолжение синхронизации с записанной страницы после перезапуска обоих узлов в частной сети / Resume private LAN sync from the committed page after both peers restart
 - [x] Явный IPv4-адрес в частной сети / Opt-in private IPv4 listener and pinned dials
 - [ ] Испытания на нескольких компьютерах / Multi-host trials
 - [x] [Bech32m loldev](wallet/README.md) и адрес награды / Single-key payout address

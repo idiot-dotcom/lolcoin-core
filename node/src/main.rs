@@ -141,7 +141,7 @@ async fn main() -> Result<(), String> {
     let mut forks = ForkIndex::restore(root, &node);
     let mut downloads = HashMap::<_, Download>::new();
     let mut busy = HashMap::new();
-    let mut tick = tokio::time::interval(Duration::from_millis(800));
+    let mut tick = tokio::time::interval(Duration::from_millis(100));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let (input, mut commands) = tokio::sync::mpsc::channel(8);
     std::thread::spawn(move || {
@@ -294,10 +294,13 @@ async fn main() -> Result<(), String> {
                     if let Some(access) = swarm.behaviour().access.as_ref() {
                         if !access.allowed_peers().contains(&peer) { continue; }
                     }
-                    busy.entry(peer).or_insert_with(|| {
-                        let poll = downloads.entry(peer).or_default().poll(&node, &mut forks);
-                        swarm.behaviour_mut().sync.send_request(&peer, poll)
-                    });
+                    if let std::collections::hash_map::Entry::Vacant(slot) = busy.entry(peer) {
+                        let download = downloads.entry(peer).or_default();
+                        if budget.poll(peer, download.in_progress(&node), Instant::now()) {
+                            let poll = download.poll(&node, &mut forks);
+                            slot.insert(swarm.behaviour_mut().sync.send_request(&peer, poll));
+                        }
+                    }
                 }
             }
             event = swarm.select_next_some() => match event {
