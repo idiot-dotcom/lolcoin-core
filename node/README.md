@@ -1,5 +1,13 @@
 # LOLCOIN · Три локальных узла / Three local peers
 
+## Сборки для стенда / Devnet builds
+
+В GitHub Actions откройте успешный запуск **Local node** для проверенной версии проекта. В разделе Artifacts выберите `lolcoin-devnet-debug-ubuntu-24.04` или `lolcoin-devnet-debug-windows-2022`. Срок хранения 14 дней. Для обоих узлов используйте один запуск. В архиве лежит проверенная отладочная сборка без кошельков и баз данных. Это экспериментальный стенд. Сборка не подписана.
+
+После распаковки сравните SHA-256 файла с выводом шага **Package the tested Devnet executable** в GitHub Actions. В Linux выполните `sha256sum -c SHA256SUMS`, затем `chmod +x lolcoin-node`. В PowerShell выполните `Get-FileHash .\\lolcoin-node.exe -Algorithm SHA256`. В командах ниже укажите путь к программе. Для закрытой сети начните с раздела **Devnet wallet**, затем перейдите к **Private LAN**.
+
+Use both debug binaries from the same successful, trusted Local node run. Check the executable against the SHA-256 in the packaging log. BUILD.txt identifies the Git tree. Artifacts are unsigned and expire in 14 days. Use disposable Devnet keys only.
+
 ## Лаборатория по умолчанию / Default lab
 
 Только изолированные испытания на одном компьютере. Ключи участников публичны, они зависят от номера порта. Не используйте реальные средства, секреты или важные базы. В прототипе общий Genesis с v1. Это не активация сетевой Devnet. Транспортные PeerId создаются заново при старте.
@@ -92,7 +100,7 @@ lolcoin-node --devnet-v2 data-b 39023 START PAYOUT_B --lan 192.168.10.12
 
 На первом узле после сверки идентификаторов выполните `trust ID_B` и `remember 192.168.10.12:39023 ID_B`. На втором выполните `trust ID_A` и `remember 192.168.10.11:39022 ID_A`. Проверьте `peers=1`, затем `mine 3` и совпадение tip в `status`. Для однократной попытки используйте `connect IP:PORT ID`. Для смены режима сначала отзовите сохранённые разрешения через revoke. Запуск с несовместимой адресной книгой прерывается.
 
-Use separate private directories and distinct ports on two machines in an isolated private /24. Restrict inbound TCP to the other machine at the firewall. The /24 rule applies to operator-supplied dial targets. Incoming connections require a trusted PeerId. No DNS, wildcard bind, automatic discovery or port forwarding. Compare the tip after mining. The CI LAN test uses an internal Docker network and separate network namespaces on a single runner.
+Use separate private directories and distinct ports on two machines in an isolated private /24. Restrict inbound TCP to the other machine at the firewall. The /24 rule applies to operator-supplied dial targets. Incoming connections require a trusted PeerId. No DNS, wildcard bind, automatic discovery or port forwarding. Compare the tip after mining. The CI LAN test uses an internal Docker network and separate network namespaces on a single runner. Each container sees only its own read-only encrypted test wallet. The peers mine 100 blocks, transfer 1 LOL, return 0.2 LOL and check both balances and the common tip at height 102 before revocation.
 
 ## Devnet wallet
 
