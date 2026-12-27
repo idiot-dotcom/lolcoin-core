@@ -37,7 +37,9 @@
 - [x] [Откат до 4096 блоков в пределах лимита изменений UTXO](storage/README.md) без повторной проверки общего префикса / Bounded UTXO undo for up to 4096 blocks
 - [x] [Сборки для стенда](node/README.md#сборки-для-стенда--devnet-builds) Windows и Linux, двусторонний платёж в изолированной IPv4-сети Linux / Tested debug binaries and two-way wallet transfers over isolated IPv4 on Linux
 - [x] [Индекс заголовков альтернативных веток](node/README.md#forks) с повторной проверкой после перезапуска / Bounded side-branch header index with restart validation
-- [ ] Восстановление индекса после перезапуска и откат за пределами окна / Persistent fork index and deeper rollback
+- [x] Восстановление индекса и ограниченный откат до 4096 блоков (#56, #58) / Persistent fork index and bounded undo
+- [x] Переключение на проверенное окно с большей работой до достижения удалённой вершины / Switch on a heavier validated prefix
+- [ ] Глубокие развилки за пределами бюджета отката и тел / Forks exceeding the undo and body budgets
 - [x] [RocksDB #32](storage/README.md) — атомарная запись, восстановление после сбоя и проверка на диске / Atomic persistence, crash recovery and disk tests
 - [x] [Полные блоки v2](docs/WIRE_V2.md) — закрытая Devnet / Closed Devnet (#25)
 - [x] Подключить закрытую Devnet к Chain / Closed Devnet chain integration
@@ -53,6 +55,7 @@
 - [x] Постоянный PeerId, адресная книга и переподключение на localhost / Persistent identity, peer book and loopback redial
 - [x] Продолжение синхронизации с записанной страницы после перезапуска обоих узлов в частной сети / Resume private LAN sync from the committed page after both peers restart
 - [x] Явный IPv4-адрес в частной сети / Opt-in private IPv4 listener and pinned dials
+- [x] [Запуск с адресом кошелька и привязка соседа](node/README.md#два-компьютера--two-computers) / Wallet payout and peer pairing
 - [ ] Испытания на нескольких компьютерах / Multi-host trials
 - [x] [Bech32m loldev](wallet/README.md) и адрес награды / Single-key payout address
 - [x] [Кошелёк закрытой Devnet](node/README.md#devnet-wallet) — HD Ed25519, баланс, подпись, сдача и резервная копия / Devnet HD keys, balances, signing, change and backup

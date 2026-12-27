@@ -39,7 +39,7 @@ python cluster.py
 
 Для обычного продолжения узел закрепляет конец окна и сверяет хеш каждого заголовка при загрузке до 32 полных блоков за ответ. Ветка с расхождением проверяется по заголовкам до закреплённой вершины и публикуется за одно переключение после полной проверки блоков. Смена локальной вершины другим источником, обрыв связи или несовпадение данных сбрасывают запрос.
 
-Ограничения от выбранной общей точки — до 4096 заголовков с каждой стороны развилки и до 4 000 000 байт тел конкурирующей ветки на соседа. При превышении узел не переключается. Это ограничение прототипа, не правило консенсуса. Для недавних развилок применяется [откат UTXO](../storage/README.md), для остальных — полная перепроверка. Файловый импорт и экспорт не менялись.
+Ограничения от выбранной общей точки — до 4096 заголовков с каждой стороны развилки и до 4 000 000 байт тел конкурирующей ветки на соседа. Заявленная высота удалённой вершины сама по себе не ограничивает загрузку. Как только проверенное окно заголовков набирает строго больше работы, узел запрашивает соответствующие тела, проверяет их и атомарно переключается. Остаток загружается как продолжение. Если в пределах лимитов более тяжёлое окно не найдено или его тела не помещаются в бюджет, переключения нет. Это ограничение прототипа, не правило консенсуса. Для недавних развилок применяется [откат UTXO](../storage/README.md), для остальных — полная перепроверка. Файловый импорт и экспорт не менялись.
 
 ## Ограничения соединений
 
@@ -69,7 +69,7 @@ python cluster.py
 
 ## Scope
 
-Local trusted processes only. No real funds. Each participant's signing key is public. TCP on 127.0.0.1, ports 39000–39031, Noise, Yamux and CBOR request/response. A seed introduces other local ports. A fresh transport identity is generated per process. Idle polls are spaced by at least 800 ms. A verified download cursor permits the next request after 350 ms, checked on a 100 ms timer with one request outstanding per peer. The lab uses draft1/3 and closed Devnet uses /lolcoin/closed/v2/2. Upgrade peers together. The node verifies up to 128 headers per request using local consensus checks, then fetches bodies only for strictly heavier candidates. Each block header must match the preview. Extensions commit by page, forks in a single validated switch. Each body page is limited to 32 blocks and 1,000,004 framed bytes. Fork staging permits 4096 headers on either side of the selected anchor and 4 MB of candidate block data. Failed requests reset staging. Recent forks use bounded UTXO undo. Deep forks still require full replay.
+Local trusted processes only. No real funds. Each participant's signing key is public. TCP on 127.0.0.1, ports 39000–39031, Noise, Yamux and CBOR request/response. A seed introduces other local ports. A fresh transport identity is generated per process. Idle polls are spaced by at least 800 ms. A verified download cursor permits the next request after 350 ms, checked on a 100 ms timer with one request outstanding per peer. The lab uses draft1/3 and closed Devnet uses /lolcoin/closed/v2/2. Upgrade peers together. The node verifies up to 128 headers per request using local consensus checks, then fetches bodies only for strictly heavier candidates. Each block header must match the preview. Extensions commit by page, forks in a single validated switch. Each body page is limited to 32 blocks and 1,000,004 framed bytes. Fork staging permits 4096 headers on either side of the selected anchor and 4 MB of candidate block data. Failed requests reset staging. Recent forks use bounded UTXO undo. The advertised tip may be further away than the staging limit. A verified window with strictly greater work can be committed after body validation and the remainder fetched as ordinary extensions. Forks that cannot win within the header and body budgets still require operator intervention.
 
 The transport admits eight connections, at most six inbound and one per PeerId. Pending outgoing and incoming limits are four each. Retry delay is four seconds per port. Discovered pairs dial from the higher port to the lower one. The seed can be in either direction. CBOR read limits are 16 KiB per request and 1,300,000 bytes per response. A rolling one-second window permits four requests per peer and 24 overall before history lookup. Disconnects leave the global window intact. Mismatched lab requests disconnect the peer. These are local resource limits, not consensus rules.
 
@@ -90,6 +90,36 @@ lolcoin-node --devnet-v2 DIR PORT START_UNIX LOLDEV_ADDRESS
 Режим `--local-demo DIR PORT START_UNIX --profile` добавляет такую же адресную книгу старой лаборатории. Режим --paired остаётся временным. Файл local-transport/identity.pb содержит незашифрованный закрытый ключ транспорта. Ограничьте доступ к каталогу текущим пользователем до запуска, особенно на Windows, где наследуются ACL. Не публикуйте каталог, не храните в синхронизируемой папке. При повреждении профиля остановите узел и восстановите собственную проверенную копию. После ошибки записи проверьте peers и peers.new до перезапуска.
 
 Use fresh private directories, the same start time and your own payout address. Verify PeerIds independently, then trust and remember each other. Only remembered peers survive restart and are retried. Revoke removes the pin. Protect the unencrypted transport key with owner-only directory permissions, including inherited Windows ACLs. Remote listening requires --lan. No port payments or wallet key management in closed mode.
+
+## Два компьютера / Two computers
+
+Используйте только изолированную частную сеть /24. Ограничьте входящий TCP адресом второго компьютера. Не открывайте порт в интернет. Распакуйте проверенную сборку на каждом компьютере. Откройте терминал в отдельной приватной папке без облачной синхронизации. Укажите полный путь к программе, если она находится в другой папке.
+
+1. На каждом ПК создайте свой кошелёк и сохраните резервную копию отдельно. Пароль вводите только по приглашению. Сверьте адрес индекса 0 после пробного восстановления по инструкции **Devnet wallet**.
+2. На первом ПК получите START один раз. Передайте второму только это число, адрес узла, порт и PeerId. Часы обоих ПК должны быть синхронизированы. Используйте то же число при повторных запусках.
+3. Замените START и IP в примерах своими значениями. Для двух одинаковых ОС используйте синтаксис своей оболочки и разные порты. При запуске сравните строку `address` с адресом созданного кошелька. Режим `auto` выбирает ключ по индексу из файла. Для явной проверки адреса вместо auto укажите ожидаемый адрес.
+4. Сверьте PeerId из строк `ready` по независимому каналу. На первом узле введите `pair 192.168.10.12:39023 ID_B`, на втором `pair 192.168.10.11:39022 ID_A`. Команда даёт постоянный доступ. Для смены привязки сначала выполните `revoke ID`.
+5. Проверьте `known` и `status`. Ожидается `peers=1`. На первом узле выполните `mine 3`, сравните высоту и tip. Завершите оба процесса командой `quit`, повторите только команды запуска. Дождитесь повторного соединения. Для отчёта сохраните версии сборок и вывод status без секретов.
+
+**Windows PowerShell · A**
+
+```powershell
+.\lolcoin-node.exe --wallet-create own.vault
+.\lolcoin-node.exe --wallet-backup own.vault backup.vault
+[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+.\lolcoin-node.exe --devnet-v2 chain 39022 START auto --wallet own.vault 0 --lan 192.168.10.11
+```
+
+**Linux · B**
+
+```sh
+umask 077
+./lolcoin-node --wallet-create own.vault
+./lolcoin-node --wallet-backup own.vault backup.vault
+./lolcoin-node --devnet-v2 chain 39023 START auto --wallet own.vault 0 --lan 192.168.10.12
+```
+
+Use the same START and separate private directories, wallet files and backups. Restrict inbound traffic to the other host on an isolated private /24. Verify the derived payout and both PeerIds independently. The commands above create and back up a wallet once per host. Repeat only the final launch command on restart. Use `pair IP:PORT ID` on each side to persist access and redial. Revoke before changing a pin. Check peers, height and tip after mining three blocks and after restarting both nodes. Never share vaults or passwords.
 
 ## Частная сеть / Private LAN
 
