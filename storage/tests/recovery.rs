@@ -369,7 +369,9 @@ fn deep_fork_rewinds_without_replay_and_survives_reopen() {
     let reward = payout(BLOCK_SUBSIDY);
     for height in 1..=4097 {
         let time = height * 60;
-        let block = reference.mine_candidate(time, &reward, &[], 100_000).unwrap();
+        let block = reference
+            .mine_candidate(time, &reward, &[], 100_000)
+            .unwrap();
         reference.append_at(&block, NOW).unwrap();
         blocks.push(block);
     }
