@@ -24,3 +24,6 @@ rustc-ice-*.txt
 #.idea/
 local-transport/
 *.vault
+
+forks-v1.bin
+forks-v1.tmp-*

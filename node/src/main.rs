@@ -138,7 +138,7 @@ async fn main() -> Result<(), String> {
     swarm.listen_on(link.listen(own)).map_err(debug)?;
     let mut budget = Budget::default();
     let mut ports = HashMap::new();
-    let mut forks = ForkIndex::default();
+    let mut forks = ForkIndex::restore(root, &node);
     let mut downloads = HashMap::<_, Download>::new();
     let mut busy = HashMap::new();
     let mut tick = tokio::time::interval(Duration::from_millis(800));
@@ -372,6 +372,9 @@ async fn main() -> Result<(), String> {
                 _ => {}
             }
         }
+    }
+    if let Err(error) = forks.save(root, &node) {
+        eprintln!("fork-cache save failed {error}");
     }
     Ok(())
 }

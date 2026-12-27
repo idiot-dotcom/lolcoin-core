@@ -5,6 +5,8 @@ use lolcoin_storage::Error;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
+mod cache;
+
 const MAX_ANCHORS: usize = 80;
 const WINDOW: usize = 128;
 const FORKS: usize = 8;
@@ -110,13 +112,14 @@ impl Poll {
     }
 }
 
-/// Shared across connections, never across node processes. Only headers
+/// Shared across connections and rebuilt from raw headers on startup. Only headers
 /// are indexed here. No cached branch can bypass full block validation.
 struct Fork {
     anchor: Point,
     tip: Point,
     checked_against: Point,
     preview: Preview,
+    raw: Vec<[u8; HEADER_SIZE]>,
     hashes: VecDeque<[u8; 32]>,
 }
 
@@ -189,6 +192,7 @@ pub struct Download {
     anchor: Option<Point>,
     stop: Option<Point>,
     preview: Option<Preview>,
+    raw: Vec<[u8; HEADER_SIZE]>,
     expected: VecDeque<[u8; 32]>,
     bodies: bool,
     cursor: Option<Point>,
@@ -330,6 +334,7 @@ impl Download {
                     preview.refresh(chain, MAX_BLOCKS as u64)?;
                 }
                 self.anchor = Some(fork.anchor);
+                self.raw.clone_from(&fork.raw);
                 self.expected.clone_from(&fork.hashes);
                 self.preview = Some(preview);
                 let reused = self.expected.len();
@@ -373,6 +378,9 @@ impl Download {
         let now = clock(node.start);
         for bytes in headers {
             self.expected.push_back(preview.push(bytes, now)?);
+            if anchor != local {
+                self.raw.push(*bytes);
+            }
         }
         let end = Point {
             height: page.base.height.checked_add(count as u64)?,
@@ -388,6 +396,7 @@ impl Download {
                 tip: end,
                 checked_against: local,
                 preview: preview.clone(),
+                raw: self.raw.clone(),
                 hashes: self.expected.clone(),
             });
         }
