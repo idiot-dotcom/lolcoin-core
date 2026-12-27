@@ -56,6 +56,7 @@
 - [x] Продолжение синхронизации с записанной страницы после перезапуска обоих узлов в частной сети / Resume private LAN sync from the committed page after both peers restart
 - [x] Явный IPv4-адрес в частной сети / Opt-in private IPv4 listener and pinned dials
 - [x] [Запуск с адресом кошелька и привязка соседа](node/README.md#два-компьютера--two-computers) / Wallet payout and peer pairing
+- [x] [Локальный обозреватель](node/README.md#block-explorer) активной цепи с JSON и страницами переводов / Local active-chain explorer with paged transaction IDs
 - [ ] Испытания на нескольких компьютерах / Multi-host trials
 - [x] [Bech32m loldev](wallet/README.md) и адрес награды / Single-key payout address
 - [x] [Кошелёк закрытой Devnet](node/README.md#devnet-wallet) — HD Ed25519, баланс, подпись, сдача и резервная копия / Devnet HD keys, balances, signing, change and backup
