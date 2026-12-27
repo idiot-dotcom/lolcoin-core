@@ -35,6 +35,7 @@
 - [x] [Фаззинг повторной проверки](fuzz/fuzz_targets/replay_v2.rs) и проверка обрыва файла после остановки процесса / Replay fuzzing and interrupted file fixture
 - [x] [#36 — сравнение веток](docs/BRANCH_WORK.md) и атомарная смена ветки в RocksDB / Atomic branch switch
 - [x] [Откат недавних блоков](storage/README.md) без повторной проверки общего префикса / Bounded UTXO undo for recent forks
+- [x] [Сборки для стенда](node/README.md#сборки-для-стенда--devnet-builds) Windows и Linux, двусторонний платёж в изолированной IPv4-сети Linux / Tested debug binaries and two-way wallet transfers over isolated IPv4 on Linux
 - [x] [Индекс заголовков альтернативных веток](node/README.md#forks) с повторной проверкой после перезапуска / Bounded side-branch header index with restart validation
 - [ ] Восстановление индекса после перезапуска и откат за пределами окна / Persistent fork index and deeper rollback
 - [x] [RocksDB #32](storage/README.md) — атомарная запись, восстановление после сбоя и проверка на диске / Atomic persistence, crash recovery and disk tests

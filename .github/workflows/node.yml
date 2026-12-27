@@ -54,3 +54,32 @@ jobs:
         run: |
           docker pull ubuntu:24.04
           python cluster.py --lan
+      - name: Package the tested Devnet executable
+        shell: python
+        run: |
+          import hashlib, pathlib, shutil, subprocess, sys
+          out = pathlib.Path("devnet-build")
+          out.mkdir()
+          binary = "lolcoin-node.exe" if sys.platform == "win32" else "lolcoin-node"
+          shutil.copy2(pathlib.Path("target/debug") / binary, out / binary)
+          shutil.copyfile("README.md", out / "README.md")
+          shutil.copyfile("../LICENSE", out / "LICENSE")
+          tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip()
+          (out / "BUILD.txt").write_text(
+              f"LOLCOIN closed Devnet v2 / debug / Rust 1.100.1\nGit tree {tree}\n",
+              encoding="utf-8")
+          with (out / "SHA256SUMS").open("w", encoding="ascii", newline="\n") as sums:
+              for name in (binary, "README.md", "LICENSE", "BUILD.txt"):
+                  with (out / name).open("rb") as file:
+                      sha = hashlib.sha256()
+                      for chunk in iter(lambda: file.read(1024 * 1024), b""):
+                          sha.update(chunk)
+                      digest = sha.hexdigest()
+                  print(digest, name, sep="  ", file=sums)
+                  print(digest, name, sep="  ")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lolcoin-devnet-debug-${{ matrix.os }}
+          path: node/devnet-build/
+          if-no-files-found: error
+          retention-days: 14

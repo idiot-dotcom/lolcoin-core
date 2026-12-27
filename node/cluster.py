@@ -1,4 +1,5 @@
 """Private three-process libp2p lab, including loss of the seed."""
+import os
 import pathlib
 import queue
 import re
@@ -33,12 +34,16 @@ class Peer:
             args.append(str(seed))
         if lan is not None:
             ip, network = lan
+            assert wallet and os.getuid() != 0
+            source = pathlib.Path(root, wallet).resolve(strict=True)
             args = ["docker", "run", "--rm", "-i", "--network", network, "--ip", ip,
-                    "--name", f"{network}-{port}", "--cap-drop=ALL", "--user", "1000:1000",
+                    "--name", f"{network}-{port}", "--cap-drop=ALL", "--user", f"{os.getuid()}:{os.getgid()}",
                     "--security-opt=no-new-privileges", "--read-only", "--tmpfs", "/tmp:mode=1777",
                     "--mount", f"type=bind,src={exe},dst=/node,readonly",
-                    "ubuntu:24.04", "/node", "--devnet-v2", "/tmp/chain", str(port),
-                    epoch, address, "--lan", ip]
+                    "--mount", f"type=bind,src={source},dst=/own.vault,readonly",
+                    "ubuntu:24.04", "/node", "--password-stdin", "--devnet-v2",
+                    "/tmp/chain", str(port), epoch, payout, "--wallet", "/own.vault", "0",
+                    "--lan", ip]
         self.proc = subprocess.Popen(args, cwd=root, text=True, stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         live.append(self)
@@ -213,13 +218,31 @@ def isolated_lan():
     subprocess.run(["docker", "network", "create", "--internal",
                     "--subnet=10.77.31.0/24", network], check=True)
     try:
-        first = Peer(39022, lan=(ips[0], network))
-        second = Peer(39023, lan=(ips[1], network))
-        tip = first.command("mine 3")["tip"]
+        sender = vault("create", "first.vault")
+        recipient = vault("create", "second.vault")
+        assert sender != recipient
+        first = Peer(39022, lan=(ips[0], network), payout=sender, wallet="first.vault")
+        second = Peer(39023, lan=(ips[1], network), payout=recipient, wallet="second.vault")
+        coin = 5_000_000_000
+        tip = first.command("mine 100")["tip"]
         for here, there, ip in ((first, second, ips[1]), (second, first, ips[0])):
             here.command(f"trust {there.peer_id}")
             here.command(f"remember {ip}:{there.port} {there.peer_id}")
-        second.wait(height=3, tip=tip, utxos=3, peers=1)
+        second.wait(height=100, tip=tip, utxos=100, peers=1)
+        first.balance(coin, 99 * coin)
+        first.wallet(f"send {recipient} 100000000 1000", "submitted ")
+        second.wait(pending=1)
+        second.balance(0, 0, pending=100000000)
+        confirmed = second.command("mine 1")["tip"]
+        first.wait(height=101, tip=confirmed, pending=0)
+        second.balance(100000000, coin)
+        second.wallet(f"send {sender} 20000000 1000", "submitted ")
+        first.wait(pending=1)
+        returned = first.command("mine 1")["tip"]
+        second.wait(height=102, tip=returned, pending=0)
+        first.balance(3 * coin - 80001000, 98 * coin)
+        second.balance(79999000, coin)
+        print("PASS private IPv4 wallets exchanged 1 and 0.2 LOL at matching tips")
         second.command(f"revoke {first.peer_id}")
         first.wait(peers=0)
         second.wait(peers=0)
