@@ -372,8 +372,18 @@ impl Download {
             }
         }
         let anchor = self.anchor?;
-        if anchor != local && page.tip.height.checked_sub(anchor.height)? > MAX_BLOCKS as u64 {
-            return None;
+        // The remote tip is an untrusted hint. Limit the actual staged
+        // suffix and allow a strictly heavier window to become our next stop.
+        let mut end_height = page.base.height.checked_add(count as u64)?;
+        if anchor != local {
+            let room = MAX_BLOCKS.checked_sub(self.expected.len())?;
+            if room == 0 {
+                return None;
+            }
+            if headers.len() > room {
+                end_height = end_height.checked_sub((headers.len() - room) as u64)?;
+                headers = &headers[..room];
+            }
         }
         if self.preview.is_none() {
             self.preview = Some(chain.preview(anchor.height, MAX_BLOCKS as u64)?);
@@ -387,7 +397,7 @@ impl Download {
             }
         }
         let end = Point {
-            height: page.base.height.checked_add(count as u64)?,
+            height: end_height,
             hash: *self.expected.back()?,
         };
         if end.height == page.tip.height && end != page.tip {
@@ -404,7 +414,10 @@ impl Download {
                 hashes: self.expected.clone(),
             });
         }
-        if anchor != local && end != page.tip {
+        if anchor != local && end != page.tip && !preview.heavier() {
+            if self.expected.len() == MAX_BLOCKS {
+                return None;
+            }
             self.stop = Some(page.tip);
             self.cursor = Some(end);
         } else if preview.heavier() {

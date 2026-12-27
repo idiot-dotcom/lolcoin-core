@@ -77,18 +77,22 @@ async fn main() -> Result<(), String> {
         Some(s) if !paired => Some(port(s)?),
         _ => None,
     };
+    let mut payout = args.get(4).cloned().unwrap_or_default();
     let root = Path::new(&args[1]);
     let mut signer = None;
     let mut node = if closed {
-        let key = lolcoin_address::decode(&args[4])?;
         if spending {
             let unlocked = vault::unlock(&args[6], &args[7], pipe)?;
-            if unlocked.verifying_key().to_bytes() != key {
+            let public = unlocked.verifying_key().to_bytes();
+            if payout == "auto" {
+                payout = lolcoin_address::encode(&public).map_err(String::from)?;
+                println!("address {payout}");
+            } else if lolcoin_address::decode(&payout)? != public {
                 return Err("wallet address mismatch".into());
             }
             signer = Some(unlocked);
         }
-        Node::closed(root, own, start, key)?
+        Node::closed(root, own, start, lolcoin_address::decode(&payout)?)?
     } else {
         Node::launch(root, own, start)?
     };
@@ -165,7 +169,7 @@ async fn main() -> Result<(), String> {
                         println!("wallet locked");
                     }
                     ["balance"] | ["balance", _] if closed => {
-                        let address = words.get(1).copied().unwrap_or(&args[4]);
+                        let address = words.get(1).copied().unwrap_or(&payout);
                         let value = lolcoin_address::decode(address).map_err(String::from)
                             .and_then(|key| node.balance(key));
                         match value {
@@ -200,6 +204,23 @@ async fn main() -> Result<(), String> {
                                 println!("trusted {peer}");
                             }
                             _ => println!("trust denied"),
+                        }
+                    }
+                    ["pair", target, id] if closed => {
+                        let own_id = *swarm.local_peer_id();
+                        let access = swarm.behaviour_mut().access.as_mut().expect("closed");
+                        let saved = profile.as_mut().expect("closed");
+                        match (link.target(target), id.parse::<PeerId>()) {
+                            (Ok(n), Ok(peer)) if peer != own_id && n.port() != own
+                                && (access.allowed_peers().contains(&peer) || access.allowed_peers().len() < PEERS)
+                                && !saved.targets.iter().any(|(p, addr)| {
+                                    (*p == peer && *addr != n) || (*p != peer && addr.port() == n.port())
+                                }) => {
+                                saved.set(peer, Some(n))?;
+                                access.allow_peer(peer);
+                                println!("paired {n} {peer}");
+                            }
+                            _ => println!("pair denied"),
                         }
                     }
                     ["remember", target, id] if persistent => {
@@ -265,7 +286,7 @@ async fn main() -> Result<(), String> {
                     ["pay", to] => {
                         if let Err(e) = port(to).and_then(|p| node.pay(p)) { println!("rejected {e}"); }
                     }
-                    _ => println!("status | forks | balance [ADDRESS] | send ADDRESS ATOMS FEE | lock | mine N | pay PORT | trust ID | connect PORT ID | remember PORT ID | known | revoke ID | quit"),
+                    _ => println!("status | forks | balance [ADDRESS] | send ADDRESS ATOMS FEE | lock | mine N | pay PORT | pair TARGET ID | trust ID | connect PORT ID | remember PORT ID | known | revoke ID | quit"),
                 }
                 node.status(swarm.connected_peers().count());
             }

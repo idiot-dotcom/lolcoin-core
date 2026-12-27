@@ -45,7 +45,7 @@ class Peer:
                     "--mount", f"type=bind,src={data},dst=/data",
                     "--mount", f"type=bind,src={source},dst=/own.vault,readonly",
                     "ubuntu:24.04", "/node", "--password-stdin", "--devnet-v2",
-                    "/data/chain", str(port), epoch, payout, "--wallet", "/own.vault", "0",
+                    "/data/chain", str(port), epoch, "auto", "--wallet", "/own.vault", "0",
                     "--lan", ip]
         self.proc = subprocess.Popen(args, cwd=root, text=True, stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -54,6 +54,8 @@ class Peer:
             print(password, file=self.proc.stdin, flush=True)
         self.lines = queue.Queue()
         threading.Thread(target=self.read, daemon=True).start()
+        if lan is not None:
+            assert self.expect("address ") == f"address {payout}"
         ready = self.expect("ready ")
         if lan is not None:
             assert f"/ip4/{ip}/tcp/{port} " in ready, ready
@@ -151,7 +153,7 @@ def payments():
     vault("address", "copy.vault", "0", fail=True)
     print("PASS encrypted backup, restore, wrong password, authenticated corruption")
 
-    a = Peer(39024, "--closed", payout=sender, wallet="restored.vault")
+    a = Peer(39024, "--closed", payout="auto", wallet="restored.vault")
     b = Peer(39025, "--closed", payout=recipient)
     coin = 5_000_000_000
     a.command("mine 99")
@@ -229,8 +231,11 @@ def isolated_lan():
         coin = 5_000_000_000
         tip = first.command("mine 100")["tip"]
         for here, there, ip in ((first, second, ips[1]), (second, first, ips[0])):
-            here.command(f"trust {there.peer_id}")
-            here.command(f"remember {ip}:{there.port} {there.peer_id}")
+            endpoint = f"{ip}:{there.port}"
+            here.wallet(f"pair 10.77.32.2:{there.port} {there.peer_id}", "pair denied")
+            here.wallet(f"pair {endpoint} {here.peer_id}", "pair denied")
+            here.wallet(f"pair {endpoint} {there.peer_id}", f"paired {endpoint} ")
+            here.wallet(f"pair {ip}:39030 {there.peer_id}", "pair denied")
         # Interrupt initial sync after publication of the first verified page.
         assert second.expect("range ") == "range base=0 end=32 local=32"
         identities = first.peer_id, second.peer_id
@@ -366,8 +371,20 @@ with tempfile.TemporaryDirectory() as root:
         assert b.wallet("forks", "forks ") == "forks count=0 limit=8"
         b.wait(height=233, tip=winner["tip"], peers=0)
         print("PASS multi-page fork, atomic publication and durable restart")
-        a.stop()
         b.stop()
+        # A short local fork can switch at a verified heavier window,
+        # then catch up normally without staging the entire remote suffix.
+        c = Peer(39002)
+        assert c.command("mine 1")["height"] == "103"
+        c.stop()
+        c = Peer(39002, 39000)
+        c.wait(height=233, tip=winner["tip"])
+        base, end, height = c.ranges[0]
+        assert base == 102 and 103 < end == height < 233, c.ranges
+        assert c.ranges[1] == (end, 233, 233), c.ranges
+        print("PASS heavier window switched before remote tip, then extended")
+        c.stop()
+        a.stop()
 
         # Paired mode starts empty and never discovers a third party.
         x = Peer(39010, "--paired")
