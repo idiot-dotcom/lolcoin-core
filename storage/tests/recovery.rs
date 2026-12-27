@@ -345,37 +345,85 @@ fn refused_reorg_restores_the_spend_and_undo_window() {
     assert_eq!(calls, 2);
 }
 
+fn same_coins(left: &Chain, right: &Chain) {
+    let expected = right.snapshot().coins;
+    assert_eq!(left.snapshot().coins.len(), expected.len());
+    for (point, coin) in left.snapshot().coins {
+        let other = &expected[point];
+        assert_eq!(coin.height, other.height);
+        assert_eq!(coin.coinbase, other.coinbase);
+        assert_eq!(coin.output.amount, other.output.amount);
+        let policy = coin.output.condition.encode();
+        assert_eq!(policy, other.output.condition.encode());
+    }
+}
+
 #[test]
-fn old_anchor_uses_replay_then_recent_extension_survives_reopen() {
+fn deep_fork_rewinds_without_replay_and_survives_reopen() {
+    const NOW: u64 = 250_000;
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("state");
     let mut store = JournaledStore::create(&path).unwrap();
     let mut reference = Chain::new().unwrap();
     let mut blocks = Vec::new();
-    for _ in 0..257 {
-        let block = candidate(&reference);
-        reference.append_at(&block, 16000).unwrap();
+    let reward = payout(BLOCK_SUBSIDY);
+    for height in 1..=4097 {
+        let time = height * 60;
+        let block = reference
+            .mine_candidate(time, &reward, &[], 100_000)
+            .unwrap();
+        reference.append_at(&block, NOW).unwrap();
         blocks.push(block);
     }
-    assert_eq!(reference.undo_depth(), 256);
-    let missed = reference.try_recent::<Error>(0, &[], 16000, |_, _, _| {
+    assert_eq!(reference.undo_depth(), 4096);
+    let missed = reference.try_recent::<Error>(0, &[], NOW, |_, _, _| {
         panic!("evicted state must not be used")
     });
     assert_eq!(missed.unwrap(), None);
-    let outcome = store.consider(&blocks, 16000).unwrap();
+    let outcome = store.consider(&blocks, NOW).unwrap();
     assert!(matches!(outcome, Outcome::Switched(_)));
     assert_eq!(store.chain().checkpoint(), reference.checkpoint());
-    assert_eq!(store.consider(&blocks, 16000).unwrap(), Outcome::Equal);
-    let block = candidate(&reference);
-    reference.append_at(&block, 16000).unwrap();
+    assert_eq!(store.consider(&blocks, NOW).unwrap(), Outcome::Equal);
+
+    // Build an independent fork after a long shared prefix.
+    let mut other = Chain::new().unwrap();
+    for block in &blocks[..3840] {
+        other.append_at(block, NOW).unwrap();
+    }
+    let mut suffix = Vec::new();
+    for height in 3841..=4098 {
+        let time = height * 60 - 1;
+        let block = other.mine_candidate(time, &reward, &[], 100_000).unwrap();
+        other.append_at(&block, NOW).unwrap();
+        suffix.push(block);
+    }
+    let before = reference.checkpoint();
+    let refused = reference.try_recent(3840, &suffix, NOW, |new, fork, effects| {
+        assert_eq!(fork.common_height, 3840);
+        assert_eq!(new.checkpoint(), other.checkpoint());
+        assert!(effects.matches_detached(256, &blocks[3840]));
+        Err(Error::ReopenRequired)
+    });
+    assert!(matches!(refused, Err(Error::ReopenRequired)));
+    assert_eq!(reference.checkpoint(), before);
+    assert_eq!(reference.undo_depth(), 4096);
+    same_coins(&reference, store.chain());
+
+    let result = store
+        .consider_suffix(3840, &suffix, NOW, &mut Vec::new(), 0)
+        .unwrap();
+    assert!(matches!(result, Outcome::Switched(_)));
+    let block = candidate(&other);
+    other.append_at(&block, NOW).unwrap();
     store
-        .consider_suffix(257, &[block], 16000, &mut Vec::new(), 0)
+        .consider_suffix(4098, &[block], NOW, &mut Vec::new(), 0)
         .unwrap();
     drop(store);
-    let (store, status) = JournaledStore::open(&path, 16000).unwrap();
+    let (store, status) = JournaledStore::open(&path, NOW).unwrap();
     assert_eq!(status, Recovery::Clean);
-    assert_eq!(store.chain().checkpoint(), reference.checkpoint());
-    assert_eq!(store.chain().undo_depth(), 256);
+    assert_eq!(store.chain().checkpoint(), other.checkpoint());
+    same_coins(store.chain(), &other);
+    assert_eq!(store.chain().undo_depth(), 4096);
 }
 
 #[test]
