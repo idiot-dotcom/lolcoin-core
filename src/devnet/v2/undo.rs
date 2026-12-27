@@ -7,7 +7,8 @@ use sha2::{Digest, Sha256};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-const DEPTH: usize = 256;
+/// Retain at most one full Devnet fork window. Busy blocks can evict earlier.
+const DEPTH: usize = 4096;
 const POINTS: usize = 32_768;
 const INPUT_BYTES: usize = 4_000_000;
 
@@ -137,10 +138,19 @@ impl Chain {
         }
 
         let mut candidate = BigUint::default();
+        let mut remaining = POINTS;
         let mut common_height = base;
         for block in blocks {
             let chain = &mut trial.chain;
             let (header, changes) = chain.prepare_block(block, now)?;
+            // Bound the temporary undo log separately from the detached one.
+            // Intra-block spends may overestimate it. Drop restores the active
+            // chain before the storage layer retries through verified replay.
+            let cost = changes.created.len() + changes.spent.len();
+            let Some(left) = remaining.checked_sub(cost) else {
+                return Ok(None);
+            };
+            remaining = left;
             let target = chain.history.target().map_err(Error::Header)?;
             if chain.history.height() == common_height && common_height < height {
                 let index = (height - common_height - 1) as usize;
