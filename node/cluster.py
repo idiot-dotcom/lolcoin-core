@@ -294,6 +294,22 @@ with tempfile.TemporaryDirectory() as root:
         old_peer = a.peer_id
         a.stop()
         b.wait(peers=0)
+        b.stop()
+        cache = pathlib.Path(root, "39001", "forks-v1.bin")
+        snapshot = cache.read_bytes()
+        assert snapshot.startswith(b"LOLFRK01")
+        wrong_network = snapshot[:8] + bytes([snapshot[8] ^ 1]) + snapshot[9:]
+        broken = snapshot[:-1] + bytes([snapshot[-1] ^ 1])
+        for invalid in (broken, wrong_network, snapshot[:-1], snapshot + b"x"):
+            cache.write_bytes(invalid)
+            b = Peer(39001)
+            b.wait(height=232, peers=0)
+            assert b.wallet("forks", "forks ") == "forks count=0 limit=8"
+            b.stop()
+        print("PASS damaged, foreign, truncated and trailing fork data discarded")
+        cache.write_bytes(snapshot)
+        b = Peer(39001, 39000)
+        assert b.wallet("forks", "forks ") == "forks count=1 limit=8"
         a = Peer(39000)
         assert a.peer_id != old_peer
         winner = a.command("mine 1")
@@ -304,9 +320,11 @@ with tempfile.TemporaryDirectory() as root:
         base, end, height = b.ranges[0]
         assert base == 102 and end == height == 233
         assert b.wallet("forks", "forks ") == "forks count=0 limit=8"
-        print("PASS 130 indexed headers reused after peer replacement, exact fork at 102")
+        print("PASS 130 indexed headers reused after restart and peer replacement, exact fork at 102")
         b.stop()
+        cache.write_bytes(snapshot)
         b = Peer(39001)
+        assert b.wallet("forks", "forks ") == "forks count=0 limit=8"
         b.wait(height=233, tip=winner["tip"], peers=0)
         print("PASS multi-page fork, atomic publication and durable restart")
         a.stop()
