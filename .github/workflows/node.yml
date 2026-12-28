@@ -76,11 +76,12 @@ jobs:
           shutil.copy2(pathlib.Path("target/debug") / binary, out / binary)
           shutil.copyfile("README.md", out / "README.md")
           shutil.copyfile("../LICENSE", out / "LICENSE")
-          shutil.copyfile("../desktop/devnet_gui.py", out / "devnet_gui.py")
           shutil.copyfile("../desktop/README.md", out / "DESKTOP.md")
-          for name, mode in (("LOLCOIN-Wallet.cmd", "wallet"), ("LOLCOIN-Miner.cmd", "miner")):
-              (out / name).write_text('@echo off\npy -3 "%~dp0devnet_gui.py" --' + mode + '\nif errorlevel 1 pause\n', encoding="ascii", newline="\r\n")
+          shutil.copyfile("../desktop/START.txt", out / "START.txt")
           gui_binaries = []
+          if sys.platform != "win32":
+              shutil.copyfile("../desktop/devnet_gui.py", out / "devnet_gui.py")
+              gui_binaries.append("devnet_gui.py")
           if sys.platform == "win32":
               for name, view in (("LOLCOIN-Wallet", "Wallet"), ("LOLCOIN-Miner", "Miner")):
                   subprocess.run([
@@ -100,11 +101,12 @@ jobs:
                       print(f"Packaged GUI smoke passed: {name} ({view}, Tk {result['tk']})")
                   gui_binaries.append(exe.name)
           tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip()
+          revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
           (out / "BUILD.txt").write_text(
-              f"LOLCOIN closed Devnet v2 / debug / Rust 1.100.1\nGit tree {tree}\n",
+              f"LOLCOIN closed Devnet v2 / debug / Rust 1.100.1\nGit commit {revision}\nGit tree {tree}\n",
               encoding="utf-8")
           with (out / "SHA256SUMS").open("w", encoding="ascii", newline="\n") as sums:
-              for name in (binary, "README.md", "LICENSE", "BUILD.txt", "devnet_gui.py", "DESKTOP.md", "LOLCOIN-Wallet.cmd", "LOLCOIN-Miner.cmd", *gui_binaries):
+              for name in (binary, "README.md", "LICENSE", "BUILD.txt", "START.txt", "DESKTOP.md", *gui_binaries):
                   with (out / name).open("rb") as file:
                       sha = hashlib.sha256()
                       for chunk in iter(lambda: file.read(1024 * 1024), b""):

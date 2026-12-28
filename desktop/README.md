@@ -14,9 +14,9 @@
 
 ## Limits / Ограничения
 
-- Wallet: one derived address (index 0), display separate balances, encrypted vault create/backup/restore, lock, send, submitted TXID. Full history, confirmation tracking, automatic fees and multiple indices are not yet implemented. Use CLI block explorer for verification. Submitted does not mean confirmed.
-- Miner: single node CPU mining via bounded `mine 1` requests, accepted/rejected request totals, elapsed time, stopping between commands. No real hashrate, target or thread count exposed by this CLI; these are intentionally not fabricated. No pool mining. A rejected request stops the loop. Rewards are available/immature balances, not guaranteed final after reorg.
-- The Windows EXEs bundle Python/Tk using PyInstaller 6.22.3 and require the matching adjacent node executable; there is no signed installer. Only the optional source launchers depend on a system Python. No independent security audit. Password enters the node only through a private redirected stdin pipe (not command line or logs); Python GUI memory is not guaranteed zeroized. Never reuse mainnet keys.
+- Wallet: one derived address (index 0), display separate balances, encrypted vault create/backup/restore, lock, send, submitted TXID. History reads the active chain and pending queue, 50 rows per page. Spend values include fees and account for change. Automatic fees and multiple indices are not yet implemented. Use CLI block explorer for verification. Submitted does not mean confirmed.
+- Miner: explicit CPU mining, up to 16 workers capped by available parallelism. H/s counts actual header attempts divided by cumulative search time (including worker startup), excluding idle time. Target is the exact last accepted search target. Stop between searches of at most 100,000 attempts. Active-chain payout totals include rewards later spent. Immature rewards are shown separately.
+- The Windows EXEs bundle Python/Tk using PyInstaller 6.22.3 and require the matching adjacent node executable; there is no signed installer. Linux source mode requires Python. No independent security audit. Password enters the node only through a private redirected stdin pipe (not command line or logs); Python GUI memory is not guaranteed zeroized. Never reuse mainnet keys.
 - Both launchers open the same shared application; choose the view you need, not two separate node processes on the same data directory. The separate-app milestones #61/#62 remain open until their remaining acceptance criteria are satisfied.
 
 ## Development checks

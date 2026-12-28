@@ -87,11 +87,25 @@ class Pipe(unittest.TestCase):
                 self.assertEqual(until("address "), "address " + address)
                 until("ready ")
                 node.ready = True
-                node.send("mine 1")
+                node.send("cpu 0")
+                self.assertIn("limit=", until("rejected "))
+                self.assertIn("height=0", until("status "))
+                node.pending = None
+                node.send("cpu 1")
+                stats = parse_fields(until("work "), "work", ("hashes", "threads", "target", "ns"))
+                self.assertGreater(int(stats["hashes"]), 0)
+                self.assertGreater(int(stats["ns"]), 0)
+                self.assertEqual(len(stats["target"]), 64)
+                self.assertEqual(stats["threads"], "1")
                 self.assertIn("height=1", until("status "))
                 node.pending = None
                 node.send("balance")
                 self.assertIn("immature=5000000000", until("balance "))
+                until("status ")
+                node.pending = None
+                node.send("history 0")
+                self.assertIn("earned=5000000000 immature=5000000000", until("history "))
+                self.assertIn("kind=reward net=5000000000 depth=1", until("entry "))
                 until("status ")
                 node.pending = None
                 node.stop()

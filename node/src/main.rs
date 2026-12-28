@@ -143,6 +143,10 @@ async fn main() -> Result<(), String> {
     swarm.listen_on(link.listen(own)).map_err(debug)?;
     let mut budget = Budget::default();
     let mut ports = HashMap::new();
+    if closed {
+        println!("capacity threads={}", lolcoin_storage::lab::worker_limit());
+    }
+    let mut history = lolcoin_storage::lab::History::default();
     let mut forks = ForkIndex::restore(root, &node);
     let mut downloads = HashMap::<_, Download>::new();
     let mut busy = HashMap::new();
@@ -274,6 +278,33 @@ async fn main() -> Result<(), String> {
                             _ => println!("connection denied or retry delay active"),
                         }
                     }
+                    ["history", offset] if closed => {
+                        if let Ok(offset) = offset.parse::<usize>() {
+                            let key = lolcoin_address::decode(&payout)?;
+                            if history.report(&node, key, offset).is_err() {
+                                history = Default::default();
+                                println!("history-error unavailable");
+                            }
+                        } else { println!("history-error offset"); }
+                    }
+                    ["cpu", count] if closed => {
+                        let limit = lolcoin_storage::lab::worker_limit();
+                        let Some(n) = count.parse::<usize>().ok().filter(|n| (1..=limit).contains(n)) else {
+                            println!("rejected threads limit={limit}");
+                            node.status(swarm.connected_peers().count());
+                            continue;
+                        };
+                        match node.desktop_mine(n) {
+                            Ok(stats) => {
+                                print!("work threads={} hashes={} ns={} target=",
+                                    stats.workers, stats.attempts, stats.elapsed.as_nanos());
+                                for byte in stats.target { print!("{byte:02x}"); }
+                                println!();
+                            }
+                            Err(Error::Block(e)) => println!("rejected {e:?}"),
+                            Err(e) => return Err(debug(e)),
+                        }
+                    }
                     ["mine", count] => {
                         if let Some(n) = count.parse::<u16>().ok().filter(|n| (1..=100).contains(n)) {
                             for _ in 0..n {
@@ -289,7 +320,7 @@ async fn main() -> Result<(), String> {
                     ["pay", to] => {
                         if let Err(e) = port(to).and_then(|p| node.pay(p)) { println!("rejected {e}"); }
                     }
-                    _ => println!("status | block HEIGHT [OFFSET] | forks | balance [ADDRESS] | send ADDRESS ATOMS FEE | lock | mine N | pay PORT | pair TARGET ID | trust ID | connect PORT ID | remember PORT ID | known | revoke ID | quit"),
+                    _ => println!("status | block HEIGHT [OFFSET] | forks | balance [ADDRESS] | send ADDRESS ATOMS FEE | lock | history OFFSET | cpu THREADS | mine N | pay PORT | pair TARGET ID | trust ID | connect PORT ID | remember PORT ID | known | revoke ID | quit"),
                 }
                 node.status(swarm.connected_peers().count());
             }

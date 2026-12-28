@@ -155,6 +155,12 @@ class Desktop:
         self.rejected = 0
         self.next_poll = 0
         self.next_mine = 0
+        self.history_due = False
+        self.offset = self.total = 0
+        self.latest = None
+        self.was_confirmed = False
+        self.workers = 1
+        self.hashes = self.search_ns = 0
         self.wallet_open = False
         self.task = False
         self.task_events = queue.Queue()
@@ -221,15 +227,40 @@ class Desktop:
         ttk.Button(form, text="Send", command=self.guarded(self.send_payment)).grid(row=3, column=1, sticky="w")
         self.last_payment = tk.StringVar(value="No transaction submitted in this session.")
         ttk.Label(wallet, textvariable=self.last_payment, wraplength=820).pack(anchor="w")
-        ttk.Label(wallet, text="Submitted ≠ confirmed. Full transaction history is not available in this build.").pack(anchor="w")
+        history = ttk.Frame(tabs, padding=6)
+        tabs.add(history, text="History")
+        nav = ttk.Frame(history)
+        nav.pack(fill="x")
+        self.button(nav, "Newer", lambda: self.page(-50))
+        self.button(nav, "Older", lambda: self.page(50))
+        self.page_label = tk.StringVar(value="Open a node to view transactions")
+        ttk.Label(nav, textvariable=self.page_label).pack(side="left")
+        cols = ("Type", "Net LOL", "Confirmations", "Transaction ID")
+        self.rows = ttk.Treeview(history, columns=cols, show="headings", height=7)
+        for col, width in zip(cols, (84, 145, 106, 410)):
+            self.rows.heading(col, text=col)
+            self.rows.column(col, width=width)
+        scrollbar = ttk.Scrollbar(history, command=self.rows.yview)
+        scrollbar.pack(side="right", fill="y")
+        self.rows.configure(yscrollcommand=scrollbar.set)
+        self.rows.pack(fill="both", expand=True)
+        self.rows.bind("<Double-1>", lambda _: self.copy_tx())
         self.metrics = tk.StringVar(value="Stopped | Accepted 0 | Rejected 0 | Elapsed 0 s")
         ttk.Label(miner, textvariable=self.metrics).pack(anchor="w")
-        ttk.Label(miner, text="Single node mining loop. Hashrate, target and thread controls are not exposed by the current CLI.").pack(anchor="w")
+        self.speed = tk.StringVar(value="Hashrate —")
+        self.target = tk.StringVar(value="PoW target —")
+        self.rewards = tk.StringVar(value="Rewards —")
+        for var in (self.speed, self.target, self.rewards):
+            ttk.Label(miner, textvariable=var, wraplength=810).pack(anchor="w")
         row = ttk.Frame(miner)
         row.pack(fill="x")
+        ttk.Label(row, text="CPU threads").pack(side="left")
+        self.threads = ttk.Spinbox(row, from_=1, to=1, width=4, state="readonly")
+        self.threads.set("1")
+        self.threads.pack(side="left")
         self.button(row, "Start mining", self.begin)
         self.button(row, "Stop mining", self.end)
-        ttk.Label(miner, text="Stops after the current bounded mining request. Rewards shown in Wallet balance.").pack(anchor="w")
+        ttk.Label(miner, text="Stop finishes the current search (up to 100,000 hashes). Rate excludes idle time.").pack(anchor="w")
         ttk.Label(main, text="Event log (no passwords)").pack(anchor="w")
         self.log = tk.Text(main, height=7, state="disabled", wrap="word")
         self.log.pack(fill="both", expand=True)
@@ -375,7 +406,28 @@ class Desktop:
         self.started = None
         self.elapsed = 0
         self.next_poll = 0
+        self.history_due = False
+        self.offset = self.total = 0
+        self.latest = None
+        self.was_confirmed = False
+        self.last_payment.set("No transaction submitted in this session.")
+        self.threads.set("1")
+        self.speed.set("Hashrate —")
+        self.target.set("PoW target —")
         self.state.set("Starting local node…")
+
+    def page(self, delta):
+        self.offset = min(max(0, self.offset + delta), max(0, (self.total - 1) // 50 * 50))
+        self.history_due = True
+
+    def copy_tx(self):
+        if self.rows.selection():
+            self.copy(self.rows.selection()[0])
+
+    def clear_history(self):
+        self.rows.delete(*self.rows.get_children())
+        self.page_label.set("History unavailable")
+        self.rewards.set("Rewards —")
 
     def open_wallet(self):
         self.launch(True)
@@ -412,6 +464,10 @@ class Desktop:
         if self.session is None or not self.session.ready or self.stopping:
             raise RuntimeError("Start the node first")
         if not self.mining:
+            self.workers = int(self.threads.get())
+            self.hashes = self.search_ns = 0
+            self.speed.set("Measuring…")
+            self.threads.configure(state="disabled")
             self.mining = True
             self.started = time.monotonic()
             self.elapsed = 0
@@ -421,6 +477,7 @@ class Desktop:
         if self.mining and self.started is not None:
             self.elapsed = int(time.monotonic() - self.started)
         self.mining = False
+        self.threads.configure(state="readonly")
 
     def stop(self):
         self.end()
@@ -443,6 +500,45 @@ class Desktop:
 
     def process_line(self, line):
         s = self.session
+        if line.startswith("capacity "):
+            self.threads.configure(to=int(line.split("=")[1]))
+            return
+        work = parse_fields(line, "work", ("threads", "hashes", "ns", "target"))
+        if work:
+            self.hashes += int(work["hashes"])
+            self.search_ns += int(work["ns"])
+            if self.search_ns:
+                rate = self.hashes * 1e9 / self.search_ns
+                self.speed.set(f"{rate:,.1f} H/s active | {self.hashes:,} hashes | {work['threads']} thread(s)")
+            self.target.set("Last accepted PoW target  0x" + work["target"])
+            return
+        if line.startswith(("history-error ", "scanning ")):
+            self.clear_history()
+            self.page_label.set(line)
+            self.history_due = line.startswith("scanning ")
+            return
+        page = parse_fields(line, "history", ("offset", "total", "earned", "immature"))
+        if page:
+            self.clear_history()
+            self.total = int(page["total"])
+            start = int(page["offset"])
+            if start >= self.total and start:
+                self.page(0)
+            self.page_label.set(f"  {min(start+1, self.total)}–{min(start+50, self.total)} of {self.total}  •  double-click to copy ID")
+            self.rewards.set(f"Active-chain rewards {lol(page['earned'])} LOL | Immature {lol(page['immature'])} LOL")
+            return
+        entry = parse_fields(line, "entry", ("net", "depth", "kind", "id"))
+        if entry:
+            net = int(entry["net"])
+            amount = ("−" if net < 0 else "+") + lol(abs(net))
+            depth = int(entry["depth"])
+            tx = entry["id"]
+            self.rows.insert("", "end", iid=tx, values=(entry["kind"], amount, depth or "Pending", tx))
+            if self.latest == tx:
+                state = f"{depth} confirmations" if depth else ("Reorg • pending" if self.was_confirmed else "Pending")
+                self.was_confirmed |= depth > 0
+                self.last_payment.set(f"{state} • {tx}")
+            return
         if line.startswith("ready "):
             s.ready = True
             self.peer_id.set("PeerId: " + line.rsplit("peer=", 1)[-1])
@@ -450,6 +546,10 @@ class Desktop:
         elif line.startswith("address "):
             self.vars["address"].set(line.split()[1])
         elif line.startswith("submitted "):
+            self.latest = line.split()[1]
+            self.was_confirmed = False
+            self.offset = 0
+            self.history_due = True
             self.last_payment.set(line + " (not yet confirmed)")
         elif line.startswith(("rejected ", "wallet-error ")):
             s.failed = True
@@ -458,7 +558,7 @@ class Desktop:
         status = parse_fields(line, "status", ("height", "tip", "pending", "peers"))
         if status is not None:
             self.status.set("Height {height} | Peers {peers} | Pending {pending} | Tip {tip}".format(**status))
-            if s.pending == "mine 1":
+            if s.pending and s.pending.startswith("cpu "):
                 if s.failed:
                     self.rejected += 1
                     self.end()
@@ -494,6 +594,7 @@ class Desktop:
                 if line is None:
                     self.end()
                     self.session = None
+                    self.clear_history()
                     for key in ("exe", "dir", "vault", "port", "start", "ip", "address"):
                         self.entries[key].configure(state="normal")
                     self.wallet_open = self.mining = self.stopping = False
@@ -509,8 +610,12 @@ class Desktop:
                     if now >= self.next_poll:
                         s.send("balance")
                         self.next_poll = now + 2
+                        self.history_due = True
+                    elif self.history_due:
+                        self.history_due = False
+                        s.send(f"history {self.offset}")
                     elif self.mining and now >= self.next_mine:
-                        s.send("mine 1")
+                        s.send(f"cpu {self.workers}")
                 except (OSError, RuntimeError) as exc:
                     self.end()
                     self.append(str(exc))

@@ -21,7 +21,7 @@ pub struct Balance {
     pub pending: u128,
 }
 
-fn owns(output: &Output, key: Key) -> bool {
+pub(super) fn owns(output: &Output, key: Key) -> bool {
     let policy = output.condition.policy();
     policy.keys == [key]
         && policy.threshold == 1
@@ -29,7 +29,7 @@ fn owns(output: &Output, key: Key) -> bool {
         && policy.locks.min_mtp.is_none()
 }
 
-fn mature(view: &Snapshot<'_>, coin: &Coin) -> bool {
+pub(super) fn mature(view: &Snapshot<'_>, coin: &Coin) -> bool {
     let context = SpendContext {
         created_at: coin.height,
         coinbase: coin.coinbase,

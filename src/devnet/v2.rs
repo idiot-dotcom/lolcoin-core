@@ -4,6 +4,7 @@
 pub mod branches;
 pub mod headers;
 pub mod inspect;
+pub mod mining;
 pub mod replay;
 pub mod undo;
 
@@ -182,6 +183,19 @@ impl Chain {
         batch: &[&[u8]],
         attempts: u64,
     ) -> Result<Vec<u8>, Error> {
+        let (mut block, header) = self.template(time, payout, batch)?;
+        let target = self.history.target().map_err(Error::Header)?;
+        let solved = header.mine(target, attempts).map_err(Error::Header)?;
+        block[..HEADER_SIZE].copy_from_slice(&solved.encode());
+        Ok(block)
+    }
+
+    fn template(
+        &self,
+        time: u64,
+        payout: &Output,
+        batch: &[&[u8]],
+    ) -> Result<(Vec<u8>, Header), Error> {
         let view = self.snapshot();
         let mut first = REWARD.to_vec();
         first.extend(view.height.to_be_bytes());
@@ -199,11 +213,8 @@ impl Chain {
             root: merkle_root(view.network, &raw).map_err(|_| Error::Root)?,
             timestamp: time,
             nonce: 0,
-        }
-        .mine(self.history.target().map_err(Error::Header)?, attempts)
-        .map_err(Error::Header)?;
-        block[..HEADER_SIZE].copy_from_slice(&header.encode());
-        Ok(block)
+        };
+        Ok((block, header))
     }
 
     pub fn append_at(&mut self, block: &[u8], now: u64) -> Result<u128, Error> {
