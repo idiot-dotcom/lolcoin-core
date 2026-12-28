@@ -1,0 +1,45 @@
+name: Publish verified Devnet Windows QA archive
+on:
+  push:
+    branches:
+      - release/devnet-v2-qa-20261228
+    paths:
+      - '.github/workflows/devnet-qa-archive.yml'
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: devnet-v2-qa-20261228
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Promote the exact tested archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=devnet-v2-qa-20261228
+          archive=LOLCOIN-Devnet-v2-Windows-x64.zip
+          expected=b4b97e5cdcf714a4681085be63a05e1c833df911d5ab7a40565daef1d2eebd28
+          gh api repos/"$GH_REPO"/actions/artifacts/18041175650/zip > "$archive"
+          printf '%s  %s\n' "$expected" "$archive" | sha256sum -c -
+          unzip -tq "$archive"
+          printf '%s  %s\n' "$expected" "$archive" > SHA256SUMS
+          cat > RELEASE-NOTES.md <<'EOF'
+          Closed Devnet v2, private QA only. Unsigned Windows x64 test bundle; no real funds, no public network activation. No installation of Python or Rust required. Extract all files together and verify checksums before running. Wallet and Miner are two views of one shared local-node application.
+
+          Exact archive promoted from successful Local node CI run 52270194013 (artifact 18041175650, tested commit b46d539ba7a7572f1c0de730189ca05d6b752c2a). Physical two-PC QA and independent security review remain open.
+
+          [Instructions](https://github.com/idiot-dotcom/lolcoin-core/blob/main/desktop/README.md)
+          EOF
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite verified assets."
+            exit 1
+          fi
+          gh release create "$tag" "$archive" SHA256SUMS --target b46d539ba7a7572f1c0de730189ca05d6b752c2a --prerelease --title "LOLCOIN Devnet v2 — Windows QA (2026-12-28)" --notes-file RELEASE-NOTES.md
