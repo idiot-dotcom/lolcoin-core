@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'node/**'
+      - 'desktop/**'
       - 'src/**'
       - 'storage/**'
       - 'Cargo.*'
@@ -45,6 +46,13 @@ jobs:
       - run: cargo +1.100.1 clippy --locked --all-targets -- -D warnings
       - run: cargo +1.100.1 test --locked --all-targets
       - run: cargo +1.100.1 build --locked
+      - name: Desktop QA validation and real node pipe
+        shell: python
+        run: |
+          import os, pathlib, subprocess, sys
+          binary = "lolcoin-node.exe" if sys.platform == "win32" else "lolcoin-node"
+          env = dict(os.environ, LOLCOIN_TEST_NODE=str((pathlib.Path("target/debug") / binary).resolve()))
+          subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "../desktop", "-v"], env=env, check=True)
       - name: Peers, wallet recovery, signed payments and convergence
         timeout-minutes: 9
         run: python cluster.py
@@ -64,12 +72,16 @@ jobs:
           shutil.copy2(pathlib.Path("target/debug") / binary, out / binary)
           shutil.copyfile("README.md", out / "README.md")
           shutil.copyfile("../LICENSE", out / "LICENSE")
+          shutil.copyfile("../desktop/devnet_gui.py", out / "devnet_gui.py")
+          shutil.copyfile("../desktop/README.md", out / "DESKTOP.md")
+          for name, mode in (("LOLCOIN-Wallet.cmd", "wallet"), ("LOLCOIN-Miner.cmd", "miner")):
+              (out / name).write_text('@echo off\npy -3 "%~dp0devnet_gui.py" --' + mode + '\nif errorlevel 1 pause\n', encoding="ascii", newline="\r\n")
           tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip()
           (out / "BUILD.txt").write_text(
               f"LOLCOIN closed Devnet v2 / debug / Rust 1.100.1\nGit tree {tree}\n",
               encoding="utf-8")
           with (out / "SHA256SUMS").open("w", encoding="ascii", newline="\n") as sums:
-              for name in (binary, "README.md", "LICENSE", "BUILD.txt"):
+              for name in (binary, "README.md", "LICENSE", "BUILD.txt", "devnet_gui.py", "DESKTOP.md", "LOLCOIN-Wallet.cmd", "LOLCOIN-Miner.cmd"):
                   with (out / name).open("rb") as file:
                       sha = hashlib.sha256()
                       for chunk in iter(lambda: file.read(1024 * 1024), b""):
