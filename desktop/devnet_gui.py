@@ -166,7 +166,7 @@ class Desktop:
         self.task_events = queue.Queue()
         self.own_ip = ""
         self.root.title("LOLCOIN Devnet v2 — desktop QA")
-        self.root.geometry("880x750")
+        self.root.geometry("910x790")
         self.root.minsize(740, 620)
         self.vars = {}
         self.entries = {}
@@ -262,7 +262,7 @@ class Desktop:
         self.button(row, "Stop mining", self.end)
         ttk.Label(miner, text="Stop finishes the current search (up to 100,000 hashes). Rate excludes idle time.").pack(anchor="w")
         ttk.Label(main, text="Event log (no passwords)").pack(anchor="w")
-        self.log = tk.Text(main, height=7, state="disabled", wrap="word")
+        self.log = tk.Text(main, height=4, state="disabled", wrap="word")
         self.log.pack(fill="both", expand=True)
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.after(100, self.tick)
@@ -503,18 +503,20 @@ class Desktop:
         if line.startswith("capacity "):
             self.threads.configure(to=int(line.split("=")[1]))
             return
-        work = parse_fields(line, "work", ("threads", "hashes", "ns", "target"))
+        work = parse_fields(line, "work", ("threads", "hashes", "ns", "target", "difficulty"))
         if work:
             self.hashes += int(work["hashes"])
             self.search_ns += int(work["ns"])
             if self.search_ns:
                 rate = self.hashes * 1e9 / self.search_ns
                 self.speed.set(f"{rate:,.1f} H/s active | {self.hashes:,} hashes | {work['threads']} thread(s)")
-            self.target.set("Last accepted PoW target  0x" + work["target"])
+            self.target.set(f"Last accepted difficulty {work['difficulty']} × Devnet minimum\nPoW target 0x{work['target']}")
             return
         if line.startswith(("history-error ", "scanning ")):
             self.clear_history()
             self.page_label.set(line)
+            if self.latest:
+                self.last_payment.set("Refreshing • " + self.latest)
             self.history_due = line.startswith("scanning ")
             return
         page = parse_fields(line, "history", ("offset", "total", "earned", "immature"))
@@ -527,6 +529,17 @@ class Desktop:
             self.page_label.set(f"  {min(start+1, self.total)}–{min(start+50, self.total)} of {self.total}  •  double-click to copy ID")
             self.rewards.set(f"Active-chain rewards {lol(page['earned'])} LOL | Immature {lol(page['immature'])} LOL")
             return
+        if line.startswith("tracked ") and self.latest:
+            fields = line.split()
+            if fields[1] == "confirmed":
+                self.was_confirmed = True
+                state = f"{fields[2]} confirmations"
+            elif fields[1] == "pending":
+                state = "Reorg • pending" if self.was_confirmed else "Pending"
+            else:
+                state = "Detached" if self.was_confirmed else "Not in chain or queue"
+            self.last_payment.set(f"{state} • {self.latest}")
+            return
         entry = parse_fields(line, "entry", ("net", "depth", "kind", "id"))
         if entry:
             net = int(entry["net"])
@@ -534,10 +547,6 @@ class Desktop:
             depth = int(entry["depth"])
             tx = entry["id"]
             self.rows.insert("", "end", iid=tx, values=(entry["kind"], amount, depth or "Pending", tx))
-            if self.latest == tx:
-                state = f"{depth} confirmations" if depth else ("Reorg • pending" if self.was_confirmed else "Pending")
-                self.was_confirmed |= depth > 0
-                self.last_payment.set(f"{state} • {tx}")
             return
         if line.startswith("ready "):
             s.ready = True
@@ -595,6 +604,7 @@ class Desktop:
                     self.end()
                     self.session = None
                     self.clear_history()
+                    self.last_payment.set("Node stopped")
                     for key in ("exe", "dir", "vault", "port", "start", "ip", "address"):
                         self.entries[key].configure(state="normal")
                     self.wallet_open = self.mining = self.stopping = False

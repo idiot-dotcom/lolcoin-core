@@ -100,13 +100,16 @@ class Peer:
         self.expect("status ")
         return line
 
-    def activity(self, txid, depth, amount):
+    def activity(self, txid, depth, amount, tracked=False):
         while True:
             print("history 0", file=self.proc.stdin, flush=True)
             line = self.expect_any_history()
             if line.startswith("scanning "):
                 self.expect("status ")
                 continue
+            if tracked:
+                expected = f"confirmed {depth}" if depth else "pending"
+                assert self.expect("tracked ") == "tracked " + expected
             row = self.expect("entry ")
             assert f"net={amount} depth={depth} id={txid}" in row, row
             self.expect("status ")
@@ -215,7 +218,7 @@ def payments():
     a.balance(2 * coin - 100001000, 98 * coin)
     b.balance(100000000, coin)
     txid = submitted.split()[1]
-    a.activity(txid, 1, -100001000)
+    a.activity(txid, 1, -100001000, tracked=True)
     b.activity(txid, 1, 100000000)
     paid = a.block(101)
     assert paid["hash"] == paid["tip"] == tip
@@ -230,7 +233,7 @@ def payments():
     b.wait(height=102, tip=fork, pending=1)
     b.balance(0, 0, pending=100000000)
     a.balance(2 * coin, 99 * coin, coin, coin - 100001000)
-    a.activity(txid, 0, -100001000)
+    a.activity(txid, 0, -100001000, tracked=True)
     replaced = a.block(101)
     assert replaced["hash"] != tip and replaced["confirmations"] == 2
     assert replaced["txids"] == [] and replaced["tip"] == fork
@@ -240,7 +243,7 @@ def payments():
     a.balance(4 * coin - 100001000, 98 * coin)
     b.balance(100000000, coin)
     c.stop()
-    a.activity(txid, 1, -100001000)
+    a.activity(txid, 1, -100001000, tracked=True)
     assert a.block(103)["txids"] == paid["txids"]
     print("PASS active block explorer tracks detachment and reconfirmation")
     print("PASS independent wallets, detached payment requeued and confirmed once")

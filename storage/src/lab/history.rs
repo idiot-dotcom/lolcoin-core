@@ -63,7 +63,13 @@ fn transfer(
 }
 
 impl History {
-    pub fn report(&mut self, node: &Node, key: Hash, offset: usize) -> Result<(), Error> {
+    pub fn report(
+        &mut self,
+        node: &Node,
+        key: Hash,
+        offset: usize,
+        tracked: Option<Hash>,
+    ) -> Result<(), Error> {
         let chain = node.store.chain();
         let tip = chain.checkpoint();
         if tip.network != NETWORK_ID {
@@ -118,6 +124,13 @@ impl History {
         let earned = self.earned;
         println!("history total={total} offset={offset} earned={earned} immature={immature}");
         let rows = pending.iter().rev().chain(self.entries.iter().rev());
+        if let Some(id) = tracked {
+            match rows.clone().find(|row| row.id == id) {
+                Some(row) if row.height == 0 => println!("tracked pending"),
+                Some(row) => println!("tracked confirmed {}", tip.height - row.height + 1),
+                None => println!("tracked absent"),
+            }
+        }
         for row in rows.skip(offset).take(50) {
             let depth = if row.height == 0 {
                 0

@@ -10,6 +10,20 @@ pub struct Search {
     pub workers: usize,
 }
 
+impl Search {
+    /// Relative PoW difficulty for display only. Never used in validation.
+    pub fn difficulty(&self) -> f64 {
+        let value = |bytes: Hash| {
+            let mut total = 0.0;
+            for byte in bytes {
+                total = total * 256.0 + f64::from(byte);
+            }
+            total
+        };
+        value(crate::genesis::DEVNET_POW_LIMIT) / value(self.target).max(1.0)
+    }
+}
+
 pub fn worker_limit() -> usize {
     let available = std::thread::available_parallelism();
     available.map_or(1, |n| n.get().min(16))

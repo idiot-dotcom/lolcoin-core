@@ -146,6 +146,7 @@ async fn main() -> Result<(), String> {
     if closed {
         println!("capacity threads={}", lolcoin_storage::lab::worker_limit());
     }
+    let mut tracked = None;
     let mut history = lolcoin_storage::lab::History::default();
     let mut forks = ForkIndex::restore(root, &node);
     let mut downloads = HashMap::<_, Download>::new();
@@ -195,6 +196,7 @@ async fn main() -> Result<(), String> {
                         })();
                         match result {
                             Ok(id) => {
+                                tracked = Some(id);
                                 print!("submitted ");
                                 for byte in id { print!("{byte:02x}"); }
                                 println!();
@@ -281,7 +283,7 @@ async fn main() -> Result<(), String> {
                     ["history", offset] if closed => {
                         if let Ok(offset) = offset.parse::<usize>() {
                             let key = lolcoin_address::decode(&payout)?;
-                            if history.report(&node, key, offset).is_err() {
+                            if history.report(&node, key, offset, tracked).is_err() {
                                 history = Default::default();
                                 println!("history-error unavailable");
                             }
@@ -296,8 +298,8 @@ async fn main() -> Result<(), String> {
                         };
                         match node.desktop_mine(n) {
                             Ok(stats) => {
-                                print!("work threads={} hashes={} ns={} target=",
-                                    stats.workers, stats.attempts, stats.elapsed.as_nanos());
+                                print!("work threads={} hashes={} ns={} difficulty={:.10} target=",
+                                    stats.workers, stats.attempts, stats.elapsed.as_nanos(), stats.difficulty());
                                 for byte in stats.target { print!("{byte:02x}"); }
                                 println!();
                             }

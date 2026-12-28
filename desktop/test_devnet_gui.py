@@ -85,18 +85,21 @@ class Pipe(unittest.TestCase):
                 self.fail("missing " + prefix)
             try:
                 self.assertEqual(until("address "), "address " + address)
+                limit = int(until("capacity ").split("=")[1])
+                self.assertTrue(1 <= limit <= 16)
                 until("ready ")
                 node.ready = True
                 node.send("cpu 0")
                 self.assertIn("limit=", until("rejected "))
                 self.assertIn("height=0", until("status "))
                 node.pending = None
-                node.send("cpu 1")
+                node.send(f"cpu {limit}")
                 stats = parse_fields(until("work "), "work", ("hashes", "threads", "target", "ns"))
                 self.assertGreater(int(stats["hashes"]), 0)
                 self.assertGreater(int(stats["ns"]), 0)
                 self.assertEqual(len(stats["target"]), 64)
-                self.assertEqual(stats["threads"], "1")
+                self.assertGreaterEqual(float(stats["difficulty"]), 1.0)
+                self.assertEqual(stats["threads"], str(limit))
                 self.assertIn("height=1", until("status "))
                 node.pending = None
                 node.send("balance")
