@@ -85,7 +85,8 @@ def parse_fields(line, prefix, keys):
 
 def binary_path():
     name = "lolcoin-node.exe" if os.name == "nt" else "lolcoin-node"
-    return Path(__file__).resolve().parent / name
+    location = sys.executable if getattr(sys, 'frozen', False) else __file__
+    return Path(location).resolve().parent / name
 
 
 def default_root():
@@ -195,6 +196,7 @@ class Desktop:
         ttk.Button(pair, text="Revoke", command=self.guarded(self.revoke)).grid(row=1, column=2)
         ttk.Button(pair, text="Copy own PeerId", command=self.guarded(lambda: self.copy(self.peer_id.get().removeprefix("PeerId: ")))).grid(row=2, column=1, sticky="w")
         tabs = ttk.Notebook(main)
+        self.tabs = tabs
         tabs.pack(fill="both", expand=True)
         wallet = ttk.Frame(tabs, padding=8)
         miner = ttk.Frame(tabs, padding=8)
@@ -523,8 +525,30 @@ class Desktop:
 def main():
     if tk is None:
         raise SystemExit("Python 3 with Tk is required (Windows standard Python installer / Linux python3-tk).")
+    import json
+    executable_mode = Path(sys.executable).stem.lower().endswith("-miner")
+    initial = "miner" if "--miner" in sys.argv or executable_mode else "wallet"
     root = tk.Tk()
-    Desktop(root, "miner" if "--miner" in sys.argv else "wallet")
+    app = Desktop(root, initial)
+    if "--smoke-test" in sys.argv:
+        position = sys.argv.index("--smoke-test")
+        if position + 1 >= len(sys.argv):
+            root.destroy()
+            raise SystemExit(2)
+        try:
+            root.update_idletasks()
+            root.update()
+            report = {
+                "view": app.tabs.tab(app.tabs.select(), "text"),
+                "node": str(binary_path()),
+                "node_exists": binary_path().is_file(),
+                "frozen": bool(getattr(sys, "frozen", False)),
+                "tk": str(tk.TkVersion),
+            }
+            Path(sys.argv[position + 1]).write_text(json.dumps(report), encoding="utf-8")
+        finally:
+            root.destroy()
+        return
     root.mainloop()
 
 
