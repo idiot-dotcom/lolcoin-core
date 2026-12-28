@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'node/**'
+      - 'desktop/**'
       - 'src/**'
       - 'storage/**'
       - 'Cargo.*'
@@ -45,6 +46,13 @@ jobs:
       - run: cargo +1.100.1 clippy --locked --all-targets -- -D warnings
       - run: cargo +1.100.1 test --locked --all-targets
       - run: cargo +1.100.1 build --locked
+      - name: Desktop QA validation and real node pipe
+        shell: python
+        run: |
+          import os, pathlib, subprocess, sys
+          binary = "lolcoin-node.exe" if sys.platform == "win32" else "lolcoin-node"
+          env = dict(os.environ, LOLCOIN_TEST_NODE=str((pathlib.Path("target/debug") / binary).resolve()))
+          subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "../desktop", "-v"], env=env, check=True)
       - name: Peers, wallet recovery, signed payments and convergence
         timeout-minutes: 9
         run: python cluster.py
@@ -54,22 +62,51 @@ jobs:
         run: |
           docker pull ubuntu:24.04
           python cluster.py --lan
+      - name: Install pinned Windows desktop packager
+        if: runner.os == 'Windows'
+        run: |
+          python -m pip install --disable-pip-version-check --only-binary=:all: pyinstaller==6.22.3
       - name: Package the tested Devnet executable
         shell: python
         run: |
-          import hashlib, pathlib, shutil, subprocess, sys
+          import hashlib, json, pathlib, shutil, subprocess, sys, tempfile
           out = pathlib.Path("devnet-build")
           out.mkdir()
           binary = "lolcoin-node.exe" if sys.platform == "win32" else "lolcoin-node"
           shutil.copy2(pathlib.Path("target/debug") / binary, out / binary)
           shutil.copyfile("README.md", out / "README.md")
           shutil.copyfile("../LICENSE", out / "LICENSE")
+          shutil.copyfile("../desktop/README.md", out / "DESKTOP.md")
+          shutil.copyfile("../desktop/START.txt", out / "START.txt")
+          gui_binaries = []
+          if sys.platform != "win32":
+              shutil.copyfile("../desktop/devnet_gui.py", out / "devnet_gui.py")
+              gui_binaries.append("devnet_gui.py")
+          if sys.platform == "win32":
+              for name, view in (("LOLCOIN-Wallet", "Wallet"), ("LOLCOIN-Miner", "Miner")):
+                  subprocess.run([
+                      sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
+                      "--onefile", "--windowed", "--noupx", "--name", name,
+                      "--distpath", str(out.resolve()), "--workpath", "desktop-pyinstaller-work",
+                      "--specpath", "desktop-pyinstaller-spec", "../desktop/devnet_gui.py"
+                  ], check=True)
+                  exe = (out / (name + ".exe")).resolve()
+                  with tempfile.TemporaryDirectory() as tmp:
+                      report = pathlib.Path(tmp) / "smoke.json"
+                      subprocess.run([str(exe), "--smoke-test", str(report)], cwd=tmp, timeout=90, check=True)
+                      result = json.loads(report.read_text(encoding="utf-8"))
+                      assert result["view"] == view, result
+                      assert result["frozen"] and result["node_exists"], result
+                      assert pathlib.Path(result["node"]) == (out / binary).resolve(), result
+                      print(f"Packaged GUI smoke passed: {name} ({view}, Tk {result['tk']})")
+                  gui_binaries.append(exe.name)
           tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], text=True).strip()
+          revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
           (out / "BUILD.txt").write_text(
-              f"LOLCOIN closed Devnet v2 / debug / Rust 1.100.1\nGit tree {tree}\n",
+              f"LOLCOIN closed Devnet v2 / debug / Rust 1.100.1\nGit commit {revision}\nGit tree {tree}\n",
               encoding="utf-8")
           with (out / "SHA256SUMS").open("w", encoding="ascii", newline="\n") as sums:
-              for name in (binary, "README.md", "LICENSE", "BUILD.txt"):
+              for name in (binary, "README.md", "LICENSE", "BUILD.txt", "START.txt", "DESKTOP.md", *gui_binaries):
                   with (out / name).open("rb") as file:
                       sha = hashlib.sha256()
                       for chunk in iter(lambda: file.read(1024 * 1024), b""):

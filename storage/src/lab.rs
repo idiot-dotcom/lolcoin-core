@@ -1,8 +1,11 @@
 //! Opt-in local experiment only. Demo signers are public and disposable.
 mod demo;
+mod history;
 mod payments;
 
+pub use history::History;
 pub use lolcoin_core::devnet::v2::inspect::BlockPage;
+pub use lolcoin_core::devnet::v2::mining::{worker_limit, Search};
 pub use payments::Balance;
 
 use crate::{Error, JournaledStore};
@@ -237,6 +240,21 @@ impl Node {
         }
         self.pending = pool.into_ordered();
         Ok(true)
+    }
+
+    pub fn desktop_mine(&mut self, workers: usize) -> Result<Search, Error> {
+        let chain = self.store.chain();
+        let time = chain.tip().timestamp.saturating_add(60);
+        let reward = self.payout.as_ref().ok_or(Error::Inconsistent)?;
+        let mut pool = Mempool::new(chain.snapshot(), POOL);
+        for tx in &self.pending {
+            let _ = pool.admit(tx);
+        }
+        let batch = pool.select(POOL);
+        let (block, stats) = chain.search(time, reward, &batch, workers)?;
+        self.store.append_at(&block, clock(self.start))?;
+        self.pending.clear();
+        Ok(stats)
     }
 
     pub fn mine(&mut self) -> Result<(), Error> {

@@ -11,7 +11,33 @@ pub struct BlockPage {
     pub ids: Vec<Hash>,
 }
 
+pub struct Records<'a> {
+    pub point: crate::transfer::OutPoint,
+    pub coin: crate::utxo_v2::Coin,
+    pub transfers: Vec<&'a [u8]>,
+}
+
 impl Chain {
+    pub fn records<'a>(&self, height: u64, bytes: &'a [u8]) -> Option<Records<'a>> {
+        let index = usize::try_from(height).ok()?;
+        let header = self.history.headers.get(index)?;
+        if height == 0 || bytes.len() > BLOCK_LIMIT || !bytes.starts_with(&header.encode()) {
+            return None;
+        }
+        let network = self.history.network_id();
+        let raw = transactions(&bytes[HEADER_SIZE..]).ok()?;
+        if merkle_root(network, &raw).ok()? != header.root {
+            return None;
+        }
+        let (first, batch) = raw.split_first()?;
+        let (point, coin) = reward(first, height, network).ok()?;
+        Some(Records {
+            point,
+            coin,
+            transfers: batch.to_vec(),
+        })
+    }
+
     /// Authenticate the stored body against the active header. Offset counts
     /// ordinary transfers only. Genesis has no stored body or subsidy.
     pub fn inspect_block(&self, height: u64, bytes: &[u8], offset: usize) -> Option<BlockPage> {
@@ -25,26 +51,19 @@ impl Chain {
                 ids: Vec::new(),
             });
         }
-        if bytes.len() > BLOCK_LIMIT || !bytes.starts_with(&header.encode()) {
-            return None;
-        }
+        let records = self.records(height, bytes)?;
+        let batch = records.transfers;
         let network = self.history.network_id();
-        let records = transactions(&bytes[HEADER_SIZE..]).ok()?;
-        if merkle_root(network, &records).ok()? != header.root {
-            return None;
-        }
-        let (first, batch) = records.split_first()?;
         if offset != 0 && offset >= batch.len() {
             return None;
         }
-        let (_, coin) = reward(first, height, network).ok()?;
         let mut ids = Vec::new();
         for raw in batch.iter().skip(offset).take(PAGE) {
             ids.push(Transaction::decode(raw).ok()?.txid(network).ok()?);
         }
         Some(BlockPage {
             header,
-            reward: coin.output.amount,
+            reward: records.coin.output.amount,
             transfers: batch.len(),
             ids,
         })
