@@ -95,8 +95,8 @@ def default_root():
 
 def private_dir(path):
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if os.name != "nt":
-        path.chmod(0o700)
+    if os.name != "nt" and path.stat().st_mode & 0o077:
+        raise ValueError("Private data folder must have owner-only permissions (chmod 700)")
 
 
 class NodeSession:
